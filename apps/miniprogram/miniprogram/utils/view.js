@@ -36,6 +36,23 @@ function chatReplyText(message) {
   paragraphs.push(brandText(message.text));
   return [...new Set(paragraphs.flatMap(text => String(text || '').split(/\n\s*\n/)).map(text => text.trim()).filter(Boolean))].join('\n\n');
 }
+function replyGuidance({ retryable, projectLinks: links, artifacts, recordCount, long, open }) {
+  const guidance = [];
+  if (retryable) guidance.push('这次没跑完。点「重试」，我会用原来的要求再跑一次。');
+  const projectActions = [...new Set(links.filter(link => link.kind !== 'artifact').map(link => '「' + link.label + '」'))];
+  if (projectActions.length) guidance.push('想查看项目进度或接着编辑，可以点' + projectActions.join('或') + '。');
+  const resultActions = [...new Set(links.filter(link => link.kind === 'artifact').map(link => '「' + link.label + '」'))];
+  if (artifacts.length) resultActions.push('作品名');
+  if (resultActions.length) guidance.push('点' + resultActions.join('或') + '预览作品。');
+  if (artifacts.length) {
+    guidance.push('要带走文件，点「下载」，按微信提示操作。');
+    if (artifacts.some(artifact => artifact.hasProject)) guidance.push('想保留可编辑工程，点「下载工程」。');
+    if (artifacts.some(artifact => artifact.kind === 'video')) guidance.push('想复用视频结构，点「提炼模板」，我会把模板草稿存进笔记。');
+  }
+  if (!open && recordCount) guidance.push('想知道我做了哪些处理，点「查看 ' + recordCount + ' 条处理记录」。');
+  else if (!open && long) guidance.push('想看完整回答，点「展开全文」。');
+  return guidance.join('\n');
+}
 function chatView(state, client, expanded, count, offset) {
   const session = state.sessions.find(item => item.id === state.activeSessionId);
   const all = session ? session.messages : [];
@@ -45,11 +62,18 @@ function chatView(state, client, expanded, count, offset) {
     const quiet = quietChat(job), open = Boolean(expanded && expanded[message.id]);
     const parts = quiet ? [] : (message.parts || []).filter(part => part.phase === 'commentary');
     const text = (message.role === 'assistant' ? quiet ? chatReplyText(message) : brandText(message.text) : message.text) || '';
-    return { id: message.id, role: message.role, date: beijingTime(message.createdAt), quiet, text: !open && text.length > 1600 ? text.slice(0, 1600) + '…' : text, long: text.length > 1600, open, parts: open ? parts.slice(-40).map(part => ({ id: part.id, text: brandText(part.text).slice(0, 20000) })) : [], partCount: parts.length, recordCount: quiet ? 0 : parts.length + (job && job.workflow || []).length, job: jobView(job, open && !quiet), projectLinks:message.role==='assistant'?projectLinks(message,job,state):[],attachments: (message.attachmentIds || []).map(id => state.media.find(item => item.id === id)).filter(Boolean).map(item => mediaView(item, client)), artifacts: (message.artifactIds || []).map(id => state.artifacts.find(item => item.id === id)).filter(Boolean).map(item => artifactView(item, client)) };
+    const assistant = message.role === 'assistant';
+    const row = { id: message.id, role: message.role, date: beijingTime(message.createdAt), quiet, text: !open && text.length > 1600 ? text.slice(0, 1600) + '…' : text, long: text.length > 1600, open, parts: open ? parts.slice(-40).map(part => ({ id: part.id, text: brandText(part.text).slice(0, 20000) })) : [], partCount: parts.length, recordCount: quiet ? 0 : parts.length + (job && job.workflow || []).length, job: jobView(job, open && !quiet), projectLinks: assistant ? projectLinks(message, job, state) : [], attachments: (message.attachmentIds || []).map(id => state.media.find(item => item.id === id)).filter(Boolean).map(item => mediaView(item, client)), artifacts: (message.artifactIds || []).map(id => state.artifacts.find(item => item.id === id)).filter(Boolean).map(item => ({ ...artifactView(item, client), hasProject: Boolean(item.projectUrl) })) };
+    row.retryable = Boolean(assistant && job?.status === 'failed' && !job.stickerGenerationTask && job.cancelReason !== 'superseded');
+    if (assistant) row.guidance = replyGuidance(row);
+    return row;
   });
   const currentJobs = state.jobs.filter(job => job.sessionId === state.activeSessionId && active(job));
   if (end === all.length) for (const job of currentJobs) {
-    if (!all.some(m => m.role === 'assistant' && m.jobId === job.id)) messages.push({ id: 'pending-' + job.id, role: 'assistant', date: '', quiet: quietChat(job), text: '', long: false, open: false, parts: [], partCount: 0, recordCount: 0, job: jobView(job, false), projectLinks:projectLinks({},job,state), artifacts: [] });
+    if (!all.some(m => m.role === 'assistant' && m.jobId === job.id)) {
+      const row = { id: 'pending-' + job.id, role: 'assistant', date: '', quiet: quietChat(job), text: '', long: false, open: false, parts: [], partCount: 0, recordCount: 0, job: jobView(job, false), projectLinks: projectLinks({}, job, state), artifacts: [] };
+      messages.push({ ...row, guidance: replyGuidance(row) });
+    }
   }
   return { sessionId: state.activeSessionId, title: session && session.title || '新会话', messages, hasOlder: start > 0, hasNewer: end < all.length, empty: !all.length, running: currentJobs.length > 0, balance: points(state.credits && state.credits.balance || 0), insufficient: Boolean(state.credits && state.credits.balance <= 0) };
 }

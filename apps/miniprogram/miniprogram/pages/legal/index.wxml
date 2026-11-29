@@ -1,6 +1,6 @@
 <view class="theme-surface theme-{{theme}}">
 <view class="screen legal">
-  <view class="page-heading"><text>{{voice ? '声纹授权协议' : privacy ? '隐私说明' : '用户协议'}}</text></view>
+  <view class="page-heading"><text>{{voice ? '声纹授权协议' : privacy ? '隐私政策' : '用户服务协议'}}</text></view>
   <block wx:if="{{voice}}">
     <view class="notice">语音录入专用 · 版本 {{version}}。阅读本页不会授权；首次使用“按住说”时，在独立弹窗中选择是否同意。</view>
     <view wx:for="{{sections}}" wx:key="title"><view class="section-title">{{index + 1}}. {{item.title}}</view><view>{{item.text}}</view></view>
