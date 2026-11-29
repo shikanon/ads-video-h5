@@ -89,7 +89,7 @@ test('real chat transport receives the conversation skill and readonly catalog w
   const call=requests.find(r=>r.tools?.some((tool:any)=>tool.function?.name==='list_skills'));
   assert.ok(call,'real reply agent exposes readonly directory');
   const system=call.messages.filter((m:any)=>m.role==='system').map((m:any)=>m.content).join('\n');
-  for(const phrase of ['先接住用户刚说的具体内容','不继续机械互夸','不声称能读取QQ','daily-ai-frontier','sticker-studio'])assert.ok(system.includes(phrase),phrase);
+  for(const phrase of ['先接住用户刚说的具体内容','不继续机械互夸','不声称能读取QQ','daily-ai-frontier','sticker-studio','按钮原名','需要用户在相应界面亲自操作','「选角色图」和「制作候选画风」'])assert.ok(system.includes(phrase),phrase);
   assert.equal(requests.length,1,'own capabilities require no external research or generation');
   const style=await readFile(new URL('../skills/lightmao-conversation/SKILL.md',import.meta.url),'utf8');
   assert.match(style,/被问身份时坦诚是AI/);

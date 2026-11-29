@@ -153,6 +153,7 @@
 .work-card-heading { display:flex; align-items:center; justify-content:space-between; gap:12rpx; margin-bottom:12rpx; color:var(--lm-ink); font-size:27rpx; }
 .work-card-heading > text { min-width:0; overflow-wrap:break-word; }
 .work-card .quiet { font-size:22rpx; }
+.chat-surface .action-guidance { margin:10rpx 0 14rpx; padding:14rpx 18rpx; font-size:24rpx; line-height:1.6; border-radius:18rpx; background:var(--lm-bg); }
 .work-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:10rpx; margin:10rpx 0; }
 .work-buttons button, .work-card-heading button { margin:0; width:auto; }
 .theme-surface .work-selected { background:var(--lm-soft); color:var(--lm-accent); }

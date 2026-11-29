@@ -105,9 +105,11 @@ async function syncProject(page, type, job) {
       if (!canContinue(page, ctx) || page._workProjectKeys !== keys || keys[type] !== key) return;
       const candidates = project.styleCandidates || [];
       const stage = (project.completed || []).map(item => ({ ...item, name: item.name || '动作 ' + item.id, coverSource: item.thumbnailUrl, cover: '' }));
+      const referenceRejected = job.failure?.code === 'STICKER_REFERENCE_UNSUITABLE' || JSON.stringify(job.failure || {}).includes('InputImageSensitiveContentDetected');
+      const retryable = ['failed', 'cancelled'].includes(job.status) && job.failure?.retryable !== false && !referenceRejected && job.cancelReason !== 'superseded';
       page.setData({
         stickerProject: project,
-        stickerJob: { id: job.id, phase: job.stickerGenerationTask.phase, active: active(job), retryable: ['failed', 'cancelled'].includes(job.status) && job.failure?.retryable !== false && job.failure?.code !== 'STICKER_REFERENCE_UNSUITABLE' && job.cancelReason !== 'superseded' },
+        stickerJob: { id: job.id, phase: job.stickerGenerationTask.phase, active: active(job), retryable, referenceRejected },
         stickerCandidates: candidates.map(item => ({ ...item, name: item.label || item.name || item.id, coverSource: item.previewUrl, cover: '' })),
         stickerItems: stage,
       });
@@ -235,7 +237,7 @@ const methods = {
     return run(this, async ctx => {
       const project = this.data.stickerProject;
       const job = this.data.stickerJob;
-      if (!project || project.compatible === false || !job || job.active) return;
+      if (!project || project.compatible === false || !job || job.active || job.referenceRejected) return;
       requiredSession(ctx);
       const base = '/api/sticker-projects/' + encodeURIComponent(project.id);
       const phase = action === 'retry' ? job.phase : action === 'style' ? 'samples' : 'batch';

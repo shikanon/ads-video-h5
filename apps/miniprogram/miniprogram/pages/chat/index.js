@@ -125,10 +125,6 @@ Page(Object.assign({
     const modelIndex = models.findIndex(m => m.id === modelId);
     this.setData({ models, modelIndex: Math.max(0, modelIndex), modelName: modelIndex >= 0 ? models[modelIndex].name : '选择模型' });
     const view = chatView(state, getApp().client, this._expanded, this._count, this._offset);
-    const projectFiles = new Set((state.artifacts || []).filter(item => item.projectUrl).map(item => item.id));
-    for (const message of view.messages) {
-      for (const artifact of message.artifacts) artifact.hasProject = projectFiles.has(artifact.id);
-    }
     const changed = accountChanged || this.data.sessionId !== view.sessionId;
     const ids = changed ? [] : this.data.attachmentIds.filter(id => state.media.some(item => item.id === id && !item.character));
     if (changed && !accountChanged && this.data.sessionId) {

@@ -53,6 +53,22 @@ test('real native login creates isolated WeChat users, grants once, and keeps ow
   const app = await loadNativeApp(platform); t.after(() => app.reset());
   app.client = createClient(platform, { apiBase: f.base + '/api', allowLocal: true });
   const page = await capturePage('auth', app, platform);
+  assert.equal(page.data.consentAccepted, false);
+  for (const type of ['terms', 'privacy']) {
+    page.legal({ currentTarget: { dataset: { type } } });
+    assert.equal(platform.calls.pop().url, '/pages/legal/index?type=' + type);
+    await page.onShow();
+    assert.equal(page.data.consentAccepted, false);
+  }
+  page.browse();
+  assert.equal(platform.calls.pop().url, '/pages/chat/index');
+  await page.submit();
+  assert.match(page.data.error, /请先阅读并勾选/);
+  page.changeConsent({ detail: { value: ['agreements'] } });
+  page.changeConsent({ detail: { value: [] } });
+  await page.submit();
+  assert.equal(platform.calls.some((c: any) => c.kind === 'wx.login' || c.url?.endsWith('/auth/wechat/login')), false);
+  page.changeConsent({ detail: { value: ['agreements'] } });
   await Promise.all([page.submit(), page.submit()]);
   assert.equal(page.data.error, ''); assert.equal(app.user.authProvider, 'wechat'); assert.equal(app.user.email, '');
   const alice = app.user; assert.equal(app.state.credits.balance, 2000);

@@ -9,7 +9,26 @@
 .auth-logo { display: block; width: 114rpx; height: 114rpx; margin: 0 auto 32rpx; }
 .theme-surface .auth-title { font-size: 54rpx; }
 .auth-description { margin-top: 16rpx; }
-.theme-surface .auth-content .wechat-login { margin-top: 56rpx; }
+.auth-consent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  margin-top: 38rpx;
+  color: var(--lm-ink);
+  font-size: 25rpx;
+}
+.auth-consent-choice { display: flex; align-items: center; min-height: 68rpx; gap: 8rpx; }
+.theme-surface .auth-legal-link {
+  min-height: 68rpx;
+  margin: 0;
+  padding: 0 2rpx;
+  color: var(--lm-accent);
+  font-size: 25rpx;
+  line-height: 68rpx;
+  text-decoration: underline;
+}
+.theme-surface .auth-content .wechat-login { margin-top: 12rpx; }
 .theme-surface .auth-content .auth-browse {
   display: block;
   min-height: 76rpx;
@@ -22,6 +41,3 @@
 .auth-rewards { margin-top: 18rpx; }
 .auth-points { color: var(--lm-ink); font-weight: 600; }
 .auth-footer { margin-top: auto; padding-top: 72rpx; }
-.auth-legal { display: flex; align-items: center; justify-content: center; gap: 16rpx; margin-top: 10rpx; }
-.theme-surface .auth-legal-link { min-height: 68rpx; padding: 12rpx 16rpx; color: var(--lm-ink); font-size: 25rpx; }
-.auth-legal-divider { width: 1rpx; height: 24rpx; background: var(--lm-line); }

@@ -111,12 +111,33 @@ test('ordinary chat hides job audit chrome but preserves answer sections, long t
   const message:any={id:'m',role:'assistant',jobId:'j',text:'在呢。',parts:[{id:'start',phase:'commentary',text:'收到请求，正在理解制作要求并规划执行步骤。'},{id:'workflow-0',phase:'commentary',text:'整理答复已完成。'}]};
   const state:any={activeSessionId:'s',sessions:[{id:'s',messages:[message]}],jobs:[job],artifacts:[]};
   const view=()=>chatView(state,{previewUrl:()=>''},{m:true},50,0).messages[0];
-  let item=view();assert.equal(item.quiet,true);assert.equal(item.text,'在呢。');assert.equal(item.recordCount,0);assert.deepEqual(item.parts,[]);assert.deepEqual(item.job.workflow,[]);
+  let item=view();assert.equal(item.quiet,true);assert.equal(item.text,'在呢。');assert.equal(item.guidance,'');assert.equal(item.recordCount,0);assert.deepEqual(item.parts,[]);assert.deepEqual(item.job.workflow,[]);
   message.parts.push({id:'answer-0',phase:'commentary',text:'这是具体解法。\n\n在呢。'});item=view();assert.equal(item.text,'这是具体解法。\n\n在呢。','answer sections remain in the visible reply, exact paragraphs are not repeated');
   message.text='长回答'.repeat(1000);assert.equal(view().long,true);assert.ok(view().text.endsWith(message.text));
   job.status='failed';job.error='暂时无法回复';item=view();assert.equal(item.job.failed,true);assert.equal(item.job.error,'暂时无法回复');
+  assert.match(item.guidance,/点「重试」/);
+  job.cancelReason='superseded';assert.doesNotMatch(view().guidance,/重试/);delete job.cancelReason;
   for(const extra of [{researchMode:'web'},{researchMode:'deep'},{template:{id:'template'}},{stickerGenerationTask:{phase:'samples'}},{interaction:'create'},{workflow:[{tool:'research_question'}]}]){state.jobs[0]={...job,...extra};item=view();assert.equal(item.quiet,false);assert.ok(item.recordCount>0);}
   state.jobs[0]={...job,status:'running'};state.sessions[0].messages=[];item=view();assert.equal(item.quiet,true);assert.equal(item.job.active,true);assert.equal(item.text,'');
+});
+
+test('reply guidance only names available result actions and the currently collapsed details', () => {
+  const state = {
+    activeSessionId: 's',
+    sessions: [{ id: 's', messages: [{ id: 'm', role: 'assistant', jobId: 'j', artifactIds: ['video'] }] }],
+    jobs: [{ id: 'j', sessionId: 's', status: 'succeeded', mvTask: { projectId: 'mv' }, workflow: [{ tool: 'render' }] }],
+    artifacts: [{ id: 'video', kind: 'video', name: '音乐 MV', url: '/api/artifacts/video', projectUrl: '/api/artifacts/video/project' }],
+  };
+  const client = { previewUrl: () => '' };
+  const guidance = chatView(state, client, {}, 50, 0).messages[0].guidance;
+  for (const label of ['查看MV复刻项目', '查看制作结果', '下载', '下载工程', '提炼模板', '查看 1 条处理记录']) {
+    assert.ok(guidance.includes('「' + label + '」'), label);
+  }
+  state.artifacts[0].projectUrl = '';
+  const open = chatView(state, client, { m: true }, 50, 0).messages[0].guidance;
+  assert.doesNotMatch(open, /下载工程|条处理记录/);
+  state.artifacts = [];
+  assert.doesNotMatch(chatView(state, client, {}, 50, 0).messages[0].guidance, /预览作品|下载|提炼模板/);
 });
 
 test('permission completion after release never starts recording, cancel sends nothing, and unmount during start stops the microphone', async () => {
@@ -244,6 +265,19 @@ test('every native WXML page renders with the official component compiler and ha
   }
   const chatId = simulate.load(path.join(miniRoot, 'pages/chat/index'), { compiler: 'official', rootPath: miniRoot, usingComponents: config.usingComponents });
   const chat = simulate.render(chatId); chat.attach(document.createElement('div')); chat.instance.onLoad(); chat.instance._visible = true;
+  const stickerProject = { recipe: { name: '可可', mode: 'dynamic' }, completedCount: 0, totalCount: 24 };
+  const stickerCandidates = [{ id: 'soft', name: '柔彩' }, { id: 'round', name: '圆萌' }];
+  chat.setData({ stickerProject, stickerCandidates, stickerJob: { active: false } });
+  await simulate.sleep(0);
+  assert.match(chat.querySelector('.work-card .action-guidance').dom.textContent, /点喜欢的那张下面「选这版」/);
+  chat.setData({ stickerProject: { ...stickerProject, styleSelection: 'soft', previewHash: 'sample' } });
+  await simulate.sleep(0);
+  assert.match(chat.querySelector('.work-card .action-guidance').dom.textContent, /确认生成整套及成片/);
+  chat.setData({ stickerJob: { active: false, referenceRejected: true } });
+  await simulate.sleep(0);
+  assert.match(chat.querySelector('.work-card .action-guidance').dom.textContent, /无法用它继续/);
+  assert.doesNotMatch(chat.querySelector('.work-card').dom.textContent, /确认生成整套/);
+  chat.setData({ stickerProject: null, stickerCandidates: [], stickerJob: null });
   chat.setData({ prompt: '第一行第二行', cursor: 3 }); chat.querySelector('.newline').dispatchEvent('tap'); await simulate.sleep(0);
   assert.equal(chat.data.prompt, '第一行\n第二行'); assert.equal(platform.calls.filter((call: any) => call.url?.endsWith('/chat')).length, 0);
   const declined = chat.instance.requestVoiceConsent(); await simulate.sleep(0);
