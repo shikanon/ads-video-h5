@@ -1,6 +1,6 @@
 const {mediaView,artifactView,active}=require('./view');
 const {skillStarters}=require('./templates');
-const {isProduction}=require('./media-collections');
+const {isWorkflowMedia}=require('./media-collections');
 const builtinCatalog=require('./tool-catalog');
 function thumbnail(t,client){
   const local=builtinCatalog.find(c=>c.id===t.id);if(local)return local.localThumbnail;
@@ -14,7 +14,7 @@ function nodeViews(session,state,projects,client,category,packs=[]){
   const w=session&&session.toolWorkspace||{},layouts=w.nodes||[],nodes=[],kind=category||w.category||'video',history=true;
   const add=(n,origin)=>{const l=layouts.find(l=>l.id===n.id);if(l&&l.hidden)return;const i=nodes.length;nodes.push(Object.assign({x:8+i%2*146,y:8+Math.floor(i/2)*190,width:128,height:168,scale:1,z:i+1},origin||{},n,l||{},{cover:n.cover||'',coverSource:n.coverSource||''}));};
   const ids=new Set([...(w.attachmentIds||[]),...layouts.filter(l=>l.sourceKind==='media').map(l=>l.sourceId)]);
-  for(const m of state.media||[])if(ids.has(m.id)||history&&m.origin==='generated'&&!isProduction(m)&&!(state.artifacts||[]).some(a=>a.mediaId===m.id)&&(kind==='stickers'?m.character&&m.character.role==='sprite':!m.character)){const v=mediaView(m,client);add({id:'media-'+m.id,sourceId:m.id,sourceKind:'media',label:m.name,kind:m.kind,coverSource:v.coverSource,cover:v.cover});}
+  for(const m of state.media||[])if(ids.has(m.id)||history&&m.origin==='generated'&&!isWorkflowMedia(m)&&!(state.artifacts||[]).some(a=>a.mediaId===m.id)&&(kind==='stickers'?m.character&&m.character.role==='sprite':!m.character)){const v=mediaView(m,client);add({id:'media-'+m.id,sourceId:m.id,sourceKind:'media',label:m.name,kind:m.kind,coverSource:v.coverSource,cover:v.cover});}
   const occurrences={};
   for(const a of state.artifacts||[]){const linked=layouts.some(l=>l.sourceKind==='artifact'&&l.sourceId===a.id),same=session&&a.sessionId===session.id,match=kind==='stickers'?a.kind==='sticker-pack':a.kind!=='sticker-pack';if(!linked&&!same&&!(history&&match))continue;
     const v=artifactView(a,client),job=(state.jobs||[]).find(j=>j.artifactId===a.id||j.sessionId===a.sessionId&&j.messageId===a.messageId),pos=job&&job.toolPlacement;let origin;if(pos){const at=occurrences[job.id]||0;occurrences[job.id]=at+1;origin={x:pos.x+at*24,y:pos.y+at*24};}

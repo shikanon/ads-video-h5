@@ -1,4 +1,5 @@
 import {resolveResearchMode} from './questionResearch';
+import appGuide from '../apps/miniprogram/miniprogram/utils/app-guide.js';
 import { mountLifecycleRoutes,detachArtifact,canvasPoint } from './lifecycleRoutes';
 import {mountToolBatchRoutes,batchViews} from './toolBatchRoutes';
 import {toolPrompt} from './toolPrompts';
@@ -397,7 +398,7 @@ async function performJob(job: Job): Promise<void> {
     const questionAboutMini=isReferenceVideoInquiry(prompt)||/小程序|截图|按钮|入口|工作台|轻喵设置|素材库|头像|昵称|定时任务|积分|签到|语音授权|素材文件夹|镜头归档|成片|在哪|哪里|(?:怎么|如何)(?:导入|上传|进|打开|使用|操作|授权|改名字)/u.test(prompt) ||
       (selected.some(item=>item.kind==='image') && /这张|这是什么|这个|哪里|界面|页面|图里|怎么/u.test(prompt));
     const readUi=questionAboutMini && (!job.researchMode||job.researchMode==='auto');
-    const reply=await answerForSessionWithPi({ prompt, instruction, researchMode:readUi?'off':job.researchMode, onNavigation:questionAboutMini ? id=>{navigationId=id;} : undefined, onResearch:async evidence=>{ throwIfJobCancelled(); const folder=path.join(dataDir,'question-research',job.id);await mkdir(folder,{recursive:true,mode:0o700});const temporary=path.join(folder,randomUUID()+'.tmp');await writeFile(temporary,JSON.stringify(evidence),{mode:0o600});await rename(temporary,path.join(folder,'snapshot.json')); }, config, media, history, plan: session.plan, attached, progress: basicProgress, onSection: async (id, text) => { updateReply(session, job, text, 'commentary', id); await saveState(); } });
+    const reply=await answerForSessionWithPi({ prompt, instruction, researchMode:readUi?'off':job.researchMode, navigation:questionAboutMini ? {entries:appGuide,suggest:id=>{navigationId=id;}} : undefined, onResearch:async evidence=>{ throwIfJobCancelled(); const folder=path.join(dataDir,'question-research',job.id);await mkdir(folder,{recursive:true,mode:0o700});const temporary=path.join(folder,randomUUID()+'.tmp');await writeFile(temporary,JSON.stringify(evidence),{mode:0o600});await rename(temporary,path.join(folder,'snapshot.json')); }, config, media, history, plan: session.plan, attached, progress: basicProgress, onSection: async (id, text) => { updateReply(session, job, text, 'commentary', id); await saveState(); } });
     const message=addReply(session,job,reply);
     if(navigationId)message.navigationId=navigationId;
     else delete message.navigationId;

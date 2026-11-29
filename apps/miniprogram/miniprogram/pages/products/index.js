@@ -1,4 +1,5 @@
 const { appearanceData } = require('../../utils/appearance');
+const { shareAppMessage } = require('../../utils/share');
 const { withSession, hide, requireLogin } = require('../../utils/page');
 const { artifactView } = require('../../utils/view');
 const { isProduct, isReviewPreview } = require('../../utils/resource-kinds');
@@ -8,6 +9,7 @@ const kinds = [{id:'all',name:'全部'},{id:'sticker-pack',name:'表情'},{id:'i
 const labels = {'sticker-pack':'表情套装',image:'图片',audio:'音频',video:'视频样片'};
 
 Page({
+  onShareAppMessage: shareAppMessage,
   data: { ...appearanceData(), kinds, kind:'all', query:'', items:[], count:0, pending:false, loadError:'' },
   onShow() {
     this._limit = 30;
