@@ -70,8 +70,19 @@ test('guest template login returns to the chosen mode and never accepts an arbit
  const navigations:any[]=[],platform={navigateTo:(o:any)=>navigations.push(o.url),redirectTo:(o:any)=>navigations.push(o.url),switchTab:(o:any)=>navigations.push(o.url)};
  const app:any={client:{hasSession:()=>false,wechatLogin:async()=>({user:{id:'own-account'}})},refresh:async()=>({})};
  const studio=await capturePage('sticker-studio',app,platform);studio.onLoad({mode:'static',from:'template'});studio.login();assert.equal(navigations.pop(),'/pages/auth/index?stickerMode=static&stickerStyle=lightmao');
- const auth=await capturePage('auth',app,platform);auth.onLoad({stickerMode:'static'});await auth.submit();assert.equal(navigations.pop(),'/pages/sticker-studio/index?mode=static&from=template');assert.equal(app.user.id,'own-account');
- auth.onLoad({stickerMode:'https://untrusted.test/'});await auth.submit();assert.equal(navigations.pop(),'/pages/chat/index');
+ const auth=await capturePage('auth',app,platform);auth.onLoad({stickerMode:'static'});
+ await auth.submit();
+ assert.equal(navigations.length,0);
+ assert.equal(app.user,undefined);
+ assert.match(auth.data.error,/请先阅读并勾选/);
+ auth.changeConsent({detail:{value:['agreements']}});
+ await auth.submit();
+ assert.equal(navigations.pop(),'/pages/sticker-studio/index?mode=static&from=template');
+ assert.equal(app.user.id,'own-account');
+ const unsafeReturn=await capturePage('auth',app,platform);unsafeReturn.onLoad({stickerMode:'https://untrusted.test/'});
+ unsafeReturn.changeConsent({detail:{value:['agreements']}});
+ await unsafeReturn.submit();
+ assert.equal(navigations.pop(),'/pages/chat/index');
 });
 
 test('an expired cached login cannot redirect a public friend preview away, while private pages still reset safely',async t=>{
