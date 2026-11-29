@@ -3,6 +3,7 @@
     "pages/chat/index",
     "pages/library/index",
     "pages/materials/index",
+    "pages/products/index",
     "pages/films/index",
     "pages/auth/index",
     "pages/history/index",

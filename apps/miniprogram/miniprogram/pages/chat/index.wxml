@@ -1,21 +1,23 @@
 <view class="theme-surface chat-surface theme-{{theme}}">
-<view class="chat-screen {{keyboardHeight ? 'keyboard-open' : ''}}" style="{{viewportHeight ? 'height:' + viewportHeight + 'px;' : ''}}">
-  <view class="chat-brandbar"><button size="mini" class="sidebar-toggle" bindtap="openSidebar" aria-label="展开侧边栏"><image class="sidebar-glyph-image" src="/assets/ui/sidebar-light.png" mode="aspectFit"/></button><image class="brand-logo" src="/assets/lightmao-logo.png" mode="aspectFit"/><view class="brand-wordmark">轻喵<text class="brand-latin">LightMao</text></view></view>
+<view class="chat-screen {{keyboardHeight ? 'keyboard-open' : ''}}" style="{{viewportHeight ? 'height:' + viewportHeight + 'px;' : ''}}" bindtap="closeResearchMenu">
   <view class="chat-mode-tabs">
-    <button size="mini" class="{{mode === 'chat' ? 'active' : ''}}" bindtap="switchMode" data-mode="chat">对话<view wx:if="{{mode === 'chat'}}" class="chat-mode-indicator"/></button>
-    <button size="mini" class="{{mode === 'work' ? 'active' : ''}}" bindtap="switchMode" data-mode="work">工作<view wx:if="{{mode === 'work'}}" class="chat-mode-indicator"/></button>
+    <button class="sidebar-toggle" bindtap="openSidebar" aria-label="展开侧边栏"><image class="sidebar-glyph-image" src="{{theme === 'rich' ? '/assets/ui/sidebar-light.png' : '/assets/ui/sidebar-dark.png'}}" mode="aspectFit"/></button>
+    <view class="chat-mode-switch">
+      <button class="{{mode === 'chat' ? 'active' : ''}}" bindtap="switchMode" data-mode="chat" aria-pressed="{{mode === 'chat'}}"><view class="chat-mode-label">对话<view wx:if="{{mode === 'chat'}}" class="chat-mode-indicator"/></view></button>
+      <button class="{{mode === 'work' ? 'active' : ''}}" bindtap="switchMode" data-mode="work" aria-pressed="{{mode === 'work'}}"><view class="chat-mode-label">工作<view wx:if="{{mode === 'work'}}" class="chat-mode-indicator"/></view></button>
+    </view>
   </view>
   <view wx:if="{{restoring || loadingState}}" class="startup-status">{{stateSyncError ? '暂未同步，显示上次内容' : restoring ? '已显示上次内容，正在同步…' : '正在加载…'}}</view>
   <view wx:if="{{!empty}}" class="conversation-heading"><text>{{title}}</text><text class="quiet">{{mode === 'chat' ? '自在聊聊' : '轻喵创作工坊'}}</text></view>
   <scroll-view class="thread" scroll-y scroll-into-view="{{scrollTarget}}" scroll-with-animation="{{!keyboardHeight && !empty}}">
     <view class="thread-inner {{empty && mode === 'chat' ? 'chat-with-suggestions' : ''}}"><view id="thread-start" class="thread-start" />
-      <view wx:if="{{empty && mode === 'chat' && !workPanel}}" class="chat-welcome"><image src="/assets/lightmao-logo.png" mode="aspectFit"/><view class="welcome-eyebrow">灵感，也从闲聊开始</view><view class="welcome-title">今天，想聊点什么？</view></view>
+      <view wx:if="{{empty && mode === 'chat' && !workPanel && !workGuide && !keyboardHeight}}" class="chat-welcome"><image src="/assets/lightmao-logo.png" mode="aspectFit"/><view class="welcome-title">今天想聊点什么？</view></view>
       <button size="mini" wx:if="{{hasOlder}}" class="small-button older" bindtap="older">查看更早的消息</button>
       <button size="mini" wx:if="{{hasNewer}}" class="small-button older" bindtap="latest">返回最新消息 ↓</button>
       <view wx:for="{{messages}}" wx:key="id" class="message {{item.role}}">
         <view class="message-role"><block wx:if="{{item.role === 'assistant'}}"><image class="message-avatar assistant-avatar" src="/assets/lightmao-assistant.jpg" mode="aspectFill"/><text>轻喵LightMao</text><text wx:if="{{item.job && !item.quiet}}" class="message-progress">{{item.job.progress}}%</text></block><block wx:else><text>{{userDisplayName || '你'}}</text><image wx:if="{{userAvatar}}" class="message-avatar" src="{{userAvatar}}" mode="aspectFill" binderror="avatarError"/><view wx:else class="message-avatar user-avatar-fallback">{{userInitial || '你'}}</view></block></view>
         <view wx:if="{{item.text}}" class="message-bubble"><text selectable>{{item.text}}</text></view>
-        <view class="sent-attachments">
+        <view wx:if="{{item.attachments.length}}" class="sent-attachments">
           <block wx:for="{{messageAttachments}}" wx:for-item="attachment" wx:key="id">
             <button wx:if="{{attachment.messageId === item.id}}" class="sent-attachment" hover-class="sent-attachment-pressed" bindtap="openAttachment" bindlongpress="sourceMenu" data-id="{{attachment.mediaId}}">
               <image wx:if="{{attachment.kind === 'image' && attachment.cover}}" src="{{attachment.cover}}" mode="aspectFit"/>
@@ -25,29 +27,14 @@
         </view>
         <view wx:if="{{item.role === 'assistant' && item.job.active && !item.text}}" class="reply-pending">{{item.quiet ? '正在回复…' : item.job.stage || '正在回复…'}}</view>
         <view wx:if="{{item.role === 'assistant' && item.job.error}}" class="error message-error">{{item.job.error}}</view>
-        <view wx:if="{{item.guidance}}" class="message-bubble action-guidance"><text selectable>{{item.guidance}}</text></view>
-        <view wx:if="{{item.role === 'assistant' && (item.recordCount || item.partCount || item.long)}}" class="reply-details">
-          <button size="mini" class="process-toggle" bindtap="expand" data-id="{{item.id}}"><text>{{item.open ? '收起' : (item.recordCount || item.partCount) ? '查看 ' + (item.recordCount || item.partCount) + ' 条处理记录' : '展开全文'}}</text><text class="detail-chevron {{item.open ? 'expanded' : ''}}">⌄</text></button>
-          <view wx:if="{{item.open}}" class="process-records"><view wx:if="{{item.parts.length}}" class="commentary"><view wx:for="{{item.parts}}" wx:for-item="part" wx:key="id"><text selectable>{{part.text}}</text></view></view><view wx:for="{{item.job.workflow}}" wx:for-item="step" wx:key="id" class="process-step"><text class="tool-name">{{step.stage || step.tool}} · {{step.status}}{{step.seconds ? ' · ' + step.seconds + '秒' : ''}}</text><text class="muted tool-detail" selectable>{{step.detail}}</text></view></view>
-        </view>
-        <button size="mini" wx:if="{{item.retryable}}" class="secondary reply-retry" bindtap="retry" data-id="{{item.job.id}}"><image class="ui-icon" src="{{icons.retry}}" mode="aspectFit"/>重试</button>
-        <button wx:for="{{item.projectLinks}}" wx:for-item="link" wx:key="id" class="secondary project-result-link" bindtap="openProject" data-message="{{item.id}}" data-id="{{link.id}}">{{link.label}} ↗</button>
-        <text class="date">{{item.date}}</text>
-        <view wx:if="{{item.artifacts.length}}" class="message-deliverables">
-          <view wx:for="{{item.artifacts}}" wx:for-item="work" wx:key="id">
-            <button size="mini" class="artifact-link" bindtap="previewWorkArtifact" data-id="{{work.id}}" disabled="{{workBusy}}"><text>▷ {{work.name}}</text><text class="quiet">{{work.duration ? work.duration + ' · ' : ''}}{{work.status}}</text></button>
-            <view class="work-buttons">
-              <button size="mini" class="small-button" bindtap="saveWorkFile" data-id="{{work.id}}" disabled="{{workBusy}}">下载</button>
-              <button wx:if="{{work.hasProject}}" size="mini" class="small-button" bindtap="saveWorkFile" data-id="{{work.id}}" data-kind="project" disabled="{{workBusy}}">下载工程</button>
-              <button wx:if="{{work.kind === 'video'}}" size="mini" class="small-button" bindtap="learnWorkTemplate" data-id="{{work.id}}" disabled="{{workBusy}}">提炼模板</button>
-            </view>
-          </view>
-        </view>
+        <include src="./reply-actions.wxml"/>
+        <text wx:if="{{item.date}}" class="date">{{item.date}}</text>
       </view>
       <include src="./work-thread.wxml"/>
-      <view wx:if="{{mode === 'chat' && !keyboardHeight && !typing && !hasNewer && !workPanel}}" class="work-suggestions"
+      <include src="./guide-thread.wxml"/>
+      <view wx:if="{{empty && mode === 'chat' && !running && !prompt && !keyboardHeight && !typing && !hasNewer && !workPanel && !workGuide && !workNotice && !workBatch && !stickerProject}}" class="work-suggestions"
         bindtouchstart="pauseSuggestions" bindtouchend="resumeSuggestions" bindtouchcancel="resumeSuggestions">
-        <button wx:for="{{visibleSuggestions}}" wx:key="id" size="mini" bindtap="selectWorkStarter" data-id="{{item.id}}" disabled="{{sending || uploading || workBusy || voice !== 'idle'}}">{{item.label}}</button>
+        <button wx:for="{{visibleSuggestions}}" wx:key="id" bindtap="selectWorkStarter" data-id="{{item.id}}" aria-label="{{item.label}}" disabled="{{sending || uploading || workBusy || voice !== 'idle'}}">{{item.shortLabel || item.label}}</button>
       </view>
       <view id="thread-end" class="thread-end" />
     </view>
@@ -57,22 +44,39 @@
     <view wx:if="{{error}}" class="error">{{error}}</view><view wx:if="{{insufficient && !voiceReady}}" class="credit-warning" bindtap="credits">积分不足，去签到领取 →</view>
     <view wx:if="{{uploading}}" class="quiet">{{uploadText}}</view><view wx:if="{{voice !== 'idle'}}" class="voice-status {{voice === 'recording' ? 'live' : ''}}">{{voiceLabel}}</view>
     <scroll-view wx:if="{{attached.length}}" class="attachments" scroll-x><view wx:for="{{attached}}" wx:key="id" class="attachment"><text>{{item.name}}</text><button size="mini" bindtap="removeAttachment" data-id="{{item.id}}">×</button></view></scroll-view>
-    <view wx:if="{{mode === 'chat' && !templateName && !workPanel}}" class="research-options"><button size="mini" class="research-option {{researchMode === 'web' ? 'selected' : ''}}" bindtap="research" data-mode="web" disabled="{{sending || voice !== 'idle'}}">◎ 联网搜索</button><button size="mini" class="research-option {{researchMode === 'deep' ? 'selected' : ''}}" bindtap="research" data-mode="deep" disabled="{{sending || voice !== 'idle'}}">⌕ 深度探索</button></view>
-    <view wx:if="{{mode === 'chat' && !templateName && !workPanel && researchMode === 'deep'}}" class="research-note quiet">按证据缺口持续检索，模型调用按用量扣积分，可随时停止或切换会话。</view>
-    <view wx:if="{{running}}" class="quiet model-hint">我还在处理，你可以等结果。要中止当前会话的任务，点「停止」。切换模型只影响后续消息。</view>
-    <view class="composer"><picker class="composer-model" mode="selector" range="{{models}}" range-key="name" value="{{modelIndex}}" bindchange="changeModel" disabled="{{modelChanging || sending || creatingSession || uploading || voice !== 'idle' || !models.length}}" aria-label="选择对话模型"><view class="model-trigger"><text class="model-name">{{modelChanging ? '切换中…' : modelName}}</text><text class="model-chevron">⌄</text></view></picker><view wx:if="{{templateName}}" class="composer-template-chip"><text>已选 {{templateName}}</text><button size="mini" class="remove-template" bindtap="removeTemplate" aria-label="移除模板" disabled="{{sending || voice !== 'idle'}}">×</button></view>
+    <view wx:if="{{running}}" class="quiet model-hint">当前任务正在处理</view>
+    <view class="composer">
+      <view wx:if="{{templateName}}" class="composer-template-chip"><text>已选 {{templateName}}</text><button size="mini" class="remove-template" bindtap="removeTemplate" aria-label="移除模板" disabled="{{sending || voice !== 'idle'}}">×</button></view>
       <view class="composer-editor">
-        <view wx:if="{{workHint && mode === 'chat' && empty && !prompt && !typing && !focus && !keyboardHeight && !workPanel && !workBusy && !modelChanging && !sending && !creatingSession && !uploading && voice === 'idle'}}" class="composer-completion" bindtap="editInsteadOfHint">
-          <button size="mini" class="work-inline-hint" catchtap="acceptWorkHint" aria-label="填入建议：{{workHint.hint}}">{{workHint.hint}}</button>
-          <button size="mini" class="composer-manual-input" catchtap="editInsteadOfHint" aria-label="自己输入消息">输入</button>
+        <view wx:if="{{workHint && mode === 'chat' && empty && !prompt && !typing && !focus && !keyboardHeight && !workPanel && !workGuide && !workBusy && !modelChanging && !sending && !creatingSession && !uploading && voice === 'idle'}}" class="composer-completion" bindtap="editInsteadOfHint">
+          <button class="work-inline-hint" catchtap="acceptWorkHint" aria-label="填入建议：{{workHint.hint}}">{{workHint.hint}}</button>
+          <button class="composer-manual-input" catchtap="editInsteadOfHint" aria-label="自己输入消息"><text>⌨</text></button>
         </view>
-        <textarea wx:else class="composer-textarea" value="{{prompt}}" bindinput="input" bindblur="blur" placeholder="{{mode === 'chat' ? '和轻喵聊聊…' : '说说你要制作什么…'}}" maxlength="20000" adjust-position="{{false}}" bindfocus="focusEditor" bindkeyboardheightchange="keyboardChange" auto-height confirm-type="return" show-confirm-bar="{{false}}" cursor-spacing="0" cursor="{{editorCursor}}" focus="{{focus}}" disabled="{{modelChanging || sending || creatingSession || uploading || voice !== 'idle'}}" />
+        <textarea wx:else class="composer-textarea" value="{{prompt}}" bindinput="input" bindblur="blur" placeholder="{{workGuide ? (guideStep ? '回复'+guideStep.label+'…' : '确认或修改这次的要求…') : mode === 'chat' ? '和轻喵聊聊…' : '说说你要制作什么…'}}" maxlength="20000" adjust-position="{{false}}" bindfocus="focusEditor" bindkeyboardheightchange="keyboardChange" auto-height confirm-type="return" show-confirm-bar="{{false}}" cursor-spacing="0" cursor="{{editorCursor}}" focus="{{focus}}" disabled="{{modelChanging || sending || creatingSession || uploading || voice !== 'idle'}}" />
       </view>
-      <view class="composer-actions"><view class="row"><button size="mini" class="icon-button" bindtap="pick" disabled="{{uploading || sending || workBusy || voice !== 'idle'}}"><image class="ui-icon" src="{{icons.add}}" mode="aspectFit"/></button><button wx:if="{{mode === 'chat'}}" size="mini" class="work-mention" bindtap="showWorkTemplates" disabled="{{sending || workBusy || voice !== 'idle'}}" aria-label="选择模板">@</button><button size="mini" class="newline" bindtap="newline" disabled="{{sending || voice !== 'idle'}}"><image class="ui-icon" src="{{icons.newline}}" mode="aspectFit"/>换行</button></view><view class="row"><button size="mini" wx:if="{{running}}" class="stop-button" bindtap="stop"><image class="ui-icon" src="{{icons.stop}}" mode="aspectFit"/>停止</button><button size="mini" class="voice-button" bindtap="voiceTap" bindtouchstart="voiceHold" bindlongpress="voiceStart" bindtouchend="voiceRelease" bindtouchcancel="voiceCancel" catchtouchmove="voiceMove"><text wx:if="{{voice === 'recording'}}" class="record-dot">●</text><image wx:else class="ui-icon mic-icon" src="{{icons.voice}}" mode="aspectFit"/><text>按住说</text></button><button size="mini" class="send-button" loading="{{sending}}" disabled="{{sending || creatingSession || uploading || workBusy || voice !== 'idle'}}" bindtap="send" aria-label="发送消息"><image class="ui-icon" src="{{onPrimary.send}}" mode="aspectFit"/></button></view></view>
-    </view><view class="composer-note quiet">{{voice === 'idle' ? voiceLabel : '识别成功后才会执行指令'}} · 结果发布前请核验</view>
+      <view class="composer-actions">
+        <view class="composer-tools">
+          <button class="icon-button" bindtap="pick" disabled="{{uploading || sending || workBusy || voice !== 'idle'}}" aria-label="添加素材"><image class="ui-icon" src="{{icons.add}}" mode="aspectFit"/></button>
+          <button wx:if="{{mode === 'chat'}}" class="work-mention" bindtap="showWorkTemplates" disabled="{{sending || workBusy || voice !== 'idle'}}" aria-label="选择模板">@</button>
+          <button wx:if="{{typing || keyboardHeight}}" class="newline" bindtap="newline" disabled="{{sending || voice !== 'idle'}}" aria-label="换行"><image class="ui-icon" src="{{icons.newline}}" mode="aspectFit"/></button>
+          <picker class="composer-model" mode="selector" range="{{models}}" range-key="name" value="{{modelIndex}}" bindchange="changeModel" disabled="{{modelChanging || sending || creatingSession || uploading || voice !== 'idle' || !models.length}}" aria-label="选择对话模型"><view class="model-trigger"><text class="model-name">{{modelChanging ? '切换中…' : modelName}}</text><text class="model-chevron">⌄</text></view></picker>
+        </view>
+        <view class="composer-tools">
+          <button wx:if="{{mode === 'chat' && !templateName && !workPanel && !workGuide}}" class="research-trigger {{researchMode !== 'auto' ? 'research-active' : ''}}" catchtap="toggleResearchMenu" aria-expanded="{{researchMenuOpen}}" aria-label="{{researchMode === 'web' ? '搜索模式：联网搜索' : researchMode === 'deep' ? '搜索模式：深度探索' : '搜索'}}" disabled="{{sending || voice !== 'idle'}}">
+            <view class="research-lens" aria-hidden="true"/><text>{{researchMode === 'web' ? '联网' : researchMode === 'deep' ? '深度' : '搜索'}}</text>
+          </button>
+          <button wx:if="{{running}}" class="stop-button" bindtap="stop" aria-label="停止任务">停止</button>
+          <button class="voice-button" bindtap="voiceTap" bindtouchstart="voiceHold" bindlongpress="voiceStart" bindtouchend="voiceRelease" bindtouchcancel="voiceCancel" catchtouchmove="voiceMove" aria-label="长按说话"><text wx:if="{{voice === 'recording'}}" class="record-dot">●</text><image wx:else class="ui-icon mic-icon" src="{{icons.voice}}" mode="aspectFit"/></button>
+          <button class="send-button" loading="{{sending}}" disabled="{{sending || creatingSession || uploading || workBusy || voice !== 'idle'}}" bindtap="send" aria-label="发送消息"><image class="ui-icon" src="{{onPrimary.send}}" mode="aspectFit"/></button>
+        </view>
+      </view>
+      <view wx:if="{{researchMenuOpen && mode === 'chat' && !templateName && !workPanel && !workGuide}}" class="research-menu" catchtap="noop" aria-label="搜索模式">
+        <button wx:for="{{researchModes}}" wx:key="id" class="research-choice {{researchMode === item.id ? 'chosen' : ''}}" catchtap="research" data-mode="{{item.id}}" aria-pressed="{{researchMode === item.id}}"><text>{{item.name}}</text><text wx:if="{{researchMode === item.id}}" aria-hidden="true">✓</text></button>
+      </view>
+    </view>
   </view>
 </view>
-<view wx:if="{{pick}}" class="picker-mask" bindtap="closePick"><view class="picker-sheet" catchtap="noop"><view class="page-heading"><text>选择素材</text><button size="mini" class="small-button" bindtap="closePick">完成</button></view><view class="row"><button size="mini" class="secondary grow" bindtap="upload"><image class="ui-icon" src="{{icons.upload}}" mode="aspectFit"/>相册 / 拍摄（可混选）</button><button size="mini" class="secondary grow" bindtap="upload" data-audio="yes"><image class="ui-icon" src="{{icons.upload}}" mode="aspectFit"/>聊天文件 / 音频</button></view><button size="mini" class="secondary" bindtap="upload" data-document="yes">Word / 文本文件（.docx、.txt、.md）</button><scroll-view scroll-y class="source-list"><view wx:if="{{!sources.length}}" class="empty"><text class="muted">还没有素材，可以先上传，也可以直接说出视频需求。</text></view><view wx:for="{{sources}}" wx:key="id" class="source-row {{item.selected ? 'selected' : ''}}" bindtap="select" data-id="{{item.id}}"><image wx:if="{{item.cover}}" class="source-thumb" src="{{item.cover}}" mode="aspectFill" lazy-load data-id="{{item.id}}" binderror="sourceCoverError" /><text class="source-name">{{item.name}}</text><text class="tag">{{item.selected ? '已选' : item.kind === 'video' ? '视频' : item.kind === 'image' ? '图片' : item.kind === 'document' ? '文档' : '音频'}}</text><button size="mini" class="small-button" catchtap="sourceMenu" data-id="{{item.id}}">···</button></view></scroll-view><button size="mini" class="small-button" bindtap="livePhotoHelp">实况照片导入方法</button><view class="quiet">已选 {{attachmentIds.length}} / {{attachmentLimit}} · 图片和视频可一起选择</view></view></view>
+<include src="./attachment-picker.wxml"/>
 <privacy-dialog id="privacy" />
 <view wx:if="{{workCatalogOpen}}" class="picker-mask" bindtap="closeWorkTemplates">
   <view class="picker-sheet skills-sheet" catchtap="noop">

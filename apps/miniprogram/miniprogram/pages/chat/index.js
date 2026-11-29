@@ -6,6 +6,7 @@ const { version, sections, hasVoiceConsent } = require('../../utils/voice-consen
 const { chooseFiles, uploadMedia, livePhotoHelp } = require('../../utils/upload');
 const { attachmentLimit } = require('../../utils/media-limits');
 const { loadThumbnails, coverError } = require('../../utils/thumbnails');
+const { isInputMaterial } = require('../../utils/resource-kinds');
 const { selectedTemplateName, withoutTemplateMentions, skillStarter, skillStarters, isSkillPrompt } = require('../../utils/templates');
 const bundledTemplates = require('../../utils/tool-catalog');
 const { createVoice } = require('../../utils/voice');
@@ -17,17 +18,21 @@ const { markSessionRead } = require('../../utils/session-notifications');
 const { readDrafts, writeDrafts } = require('../../utils/chat-drafts');
 const workEntry = require('./work-entry');
 const workActions = require('./work-actions');
+const { templateGuide } = require('./template-guide');
+const guideActions = require('./guide-actions');
 const accountEditor = require('./account-editor');
+const sourceKinds = [{id:'all',name:'全部'},{id:'image',name:'图片'},{id:'video',name:'视频'},{id:'audio',name:'音频'},{id:'document',name:'文档'}];
+const researchModes = [{id:'auto',name:'自动判断'}, {id:'web',name:'联网搜索'}, {id:'deep',name:'深度探索'}];
 const voiceLabels = { idle: '长按说话，松开发送', authorizing: '等待麦克风授权', starting: '准备录音…', recording: '正在录音 · 松开发送，上滑取消', finishing: '整理录音…', transcribing: '正在识别语音…', sending: '识别完成，正在发送…' };
 Page(Object.assign({
   onShareAppMessage: shareAppMessage,
   onShareTimeline: shareTimeline,
-  data: Object.assign(appearanceData(), workActions.data, accountEditor.data, { canAvatar: false, hasAvatar: false, visibleSuggestions: workEntry.pickSuggestions(), workHint: null, workCatalogOpen: false, workCatalog: [], typing: false, messages: [], empty: true, running: false, title: '新会话', prompt: '', templateName: '', attachmentIds: [], attached: [], pick: false, sources: [], sending: false, creatingSession: false, uploading: false, uploadText: '', error: '', voice: 'idle', voiceLabel: voiceLabels.idle, voiceReady: false, cursor: 0, editorCursor: -1, focus: false, scrollTarget: '', balance: '0.00', insufficient: false, hasOlder: false, voiceConsentVisible: false, voiceConsentVersion: version, voiceConsentSections: sections }),
+  data: Object.assign(appearanceData(), workActions.data, guideActions.data, accountEditor.data, { canAvatar: false, hasAvatar: false, visibleSuggestions: workEntry.pickSuggestions(), workHint: null, workCatalogOpen: false, workCatalog: [], typing: false, messages: [], empty: true, running: false, title: '新会话', prompt: '', templateName: '', attachmentIds: [], attached: [], pick: false, sources: [], sending: false, creatingSession: false, uploading: false, uploadText: '', error: '', voice: 'idle', voiceLabel: voiceLabels.idle, voiceReady: false, cursor: 0, editorCursor: -1, focus: false, scrollTarget: '', balance: '0.00', insufficient: false, hasOlder: false, voiceConsentVisible: false, voiceConsentVersion: version, voiceConsentSections: sections }),
   onLoad() {
     this._drafts = readDrafts(wx,getApp().state?.account?.id); this._draftGeneration = getApp()._generation; this._pendingSends = getApp()._pendingMessageSessions || (getApp()._pendingMessageSessions = new Set());
     this._sidebarLimit = 40;
     this.setData({ sidebarOpen: false, sidebarFilter: 'all', sidebarQuery: '', sidebarArchived: false, sidebarGroups: [], sidebarMore: false, sidebarTotal: 0, sidebarBusy: false, sidebarMenuId: '' });
-    this.setData({ mode: 'chat', researchMode: 'auto', models: [], modelIndex: 0, modelName: '选择模型', modelChanging: false });
+    this.setData({ mode: 'chat', researchMode: 'auto', researchMenuOpen:false, researchModes, models: [], modelIndex: 0, modelName: '选择模型', modelChanging: false });
     // The textarea owns keyboard events. A second global listener used to
     // reapply the same native layout while iOS was still animating its keyboard.
     this._windowListener = event => { if (this._visible) this.windowResize(event); };
@@ -64,8 +69,8 @@ Page(Object.assign({
     if (!loggedIn) return;
     if (getApp().pendingAttachments) { const ids = getApp().pendingAttachments; getApp().pendingAttachments = null; this.addAttachments(ids); if (getApp().state) this.render(getApp().state); }
   },
-  saveDraft() { if(this.data.sessionId){this._drafts[this.data.sessionId]={prompt:this.data.prompt,cursor:this.data.cursor,attachmentIds:this.data.attachmentIds,researchMode:this.data.researchMode};writeDrafts(wx,getApp().state?.account?.id,this._drafts);} },
-  onHide() { this.pauseSuggestions(); this.saveDraft();hide(this); this._editorFocused = false; this._workProjectKeys = {}; this.setData({ focus: false, typing: false, keyboardHeight: 0, keyboardOffset: 0, workPreview: null, workCatalogOpen: false }); this.closeEditors(); this.cancelConsent(); if (this._voice) this._voice.cancel(); },
+  saveDraft() { if(this.data.sessionId && this._draftGeneration===getApp()._generation){this._drafts[this.data.sessionId]={prompt:this.data.prompt,cursor:this.data.cursor,attachmentIds:this.data.attachmentIds,researchMode:this.data.researchMode,workGuide:this.data.workGuide};writeDrafts(wx,getApp().state?.account?.id,this._drafts);} },
+  onHide() { this.pauseSuggestions(); this.saveDraft();hide(this); this._editorFocused = false; this._workProjectKeys = {}; this.setData({ focus: false, typing: false, keyboardHeight: 0, keyboardOffset: 0, workPreview: null, workCatalogOpen: false, researchMenuOpen:false }); this.closeEditors(); this.cancelConsent(); if (this._voice) this._voice.cancel(); },
   onUnload() { this.pauseSuggestions(); this.saveDraft();hide(this); if (wx.offWindowResize) wx.offWindowResize(this._windowListener); this.cancelConsent(); if (this._voice) this._voice.dispose(); },
   windowInfo() { try { return wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync ? wx.getSystemInfoSync() : {}; } catch (_) { return {}; } },
   keyboardChange(event) {
@@ -88,6 +93,7 @@ Page(Object.assign({
   },
   focusEditor(event) {
     this._editorFocused = true;
+    this.closeResearchMenu();
     this.setData({ typing: true });
     // Native focus is already acquired: writing focus=true here can reopen the
     // keyboard after a blur on iOS. Only explicit editing actions request focus.
@@ -128,7 +134,7 @@ Page(Object.assign({
     const changed = accountChanged || this.data.sessionId !== view.sessionId;
     const ids = changed ? [] : this.data.attachmentIds.filter(id => state.media.some(item => item.id === id && !item.character));
     if (changed && !accountChanged && this.data.sessionId) {
-      (this._drafts || (this._drafts = {}))[this.data.sessionId] = { prompt: this.data.prompt, cursor: this.data.cursor, attachmentIds: this.data.attachmentIds, error: this.data.error, researchMode: this.data.researchMode || 'auto' };
+      (this._drafts || (this._drafts = {}))[this.data.sessionId] = { prompt: this.data.prompt, cursor: this.data.cursor, attachmentIds: this.data.attachmentIds, error: this.data.error, researchMode: this.data.researchMode || 'auto', workGuide:this.data.workGuide };
     }
     const draft = changed && this._drafts && this._drafts[view.sessionId];
     const restoredIds = draft ? draft.attachmentIds.filter(id => state.media.some(m => m.id === id)) : ids;
@@ -139,15 +145,25 @@ Page(Object.assign({
     for (const key of Object.keys(patch)) { const encoded = JSON.stringify(patch[key]); if (cache[key] !== encoded || JSON.stringify(this.data[key]) !== encoded) { cache[key] = encoded; delta[key] = patch[key]; } }
     if (Object.keys(delta).length) this.setData(delta);
     this.renderWorkTools(state, changed);
+    if (changed) {
+      if (this.data.pick) this.closePick();
+      this.closeResearchMenu();
+      this.setData({guideWarning:''});
+      this.showTemplateGuide(draft?.workGuide || null);
+    } else if (this.data.workGuide) this.showTemplateGuide(this.data.workGuide);
     const covers=view.messages.flatMap(message=>(message.attachments||[]).map(item=>Object.assign({},item,{id:message.id+':'+item.id,mediaId:item.id,messageId:message.id})));
     this.setData({messageAttachments:covers});loadThumbnails(this,'messageAttachments',getApp().client,40);
     if (this._visible && !this.data.sidebarOpen && getApp()._foreground !== false && !getApp()._pendingNotice && !getApp()._openingNotice) markSessionRead(getApp(), view.sessionId);
-    if (this._lastCount !== view.messages.length || this._lastSession !== view.sessionId) { this._lastCount = view.messages.length; this._lastSession = view.sessionId; this.scroll(); }
+    const last = view.messages[view.messages.length - 1];
+    const finishedReply = !view.hasNewer && last?.role === 'assistant' && last.text && !last.job?.active ? last.id : '';
+    const newReply = finishedReply && finishedReply !== this._lastFinishedReply;
+    this._lastFinishedReply = finishedReply;
+    if (this._lastCount !== view.messages.length || this._lastSession !== view.sessionId || newReply) { this._lastCount = view.messages.length; this._lastSession = view.sessionId; this.scroll(); }
     this.consumeTemplate();
   },
   scroll() {
     if (this._visible) this.setData({ scrollTarget: '' }, () => {
-      const hasWork = this.data.workPanel || this.data.workBatch || this.data.workNotice || this.data.stickerProject;
+      const hasWork = this.data.workGuide || this.data.workPanel || this.data.workBatch || this.data.workNotice || this.data.stickerProject;
       this.setData({ scrollTarget: this.data.empty && !hasWork ? 'thread-start' : 'thread-end' });
     });
   },
@@ -162,7 +178,7 @@ Page(Object.assign({
     this.setData({ voiceReady: Boolean(this.voiceTicket()) });
   },
   async send() {
-    if (this.data.modelChanging || this.data.sending || this.data.workBusy || this.data.creatingSession || this.data.uploading || this.data.voice !== 'idle') return;
+    if (this.data.modelChanging || this.data.sending || this.data.workBusy || this._guideLaunching || this.data.creatingSession || this.data.uploading || this.data.voice !== 'idle') return;
     const ticket = this.voiceTicket();
     const draft = this.data.prompt.trim();
     if (!draft) { this.setData({ error: this.data.mode === 'chat' ? '写下一句话，我们开始聊聊。' : '说说你想实现什么。' }); return; }
@@ -172,28 +188,40 @@ Page(Object.assign({
       return;
     }
     if (!requireLogin()) return;
-    const app = getApp(), sessionId = this.data.sessionId, generation = app._generation;
+    const app = getApp(), sessionId = this.data.sessionId;
     if (!app.state || !sessionId) { this.setData({ error: '会话仍在同步，请稍后再发送。' }); return; }
     const request = ticket ? draft : workEntry.suggestedRequest(draft);
-    const command = !ticket && (this.data.mode === 'work' || /^[@＠]/.test(request)) ? workEntry.studioCommand(request) : null;
+    const command = !ticket ? workEntry.studioCommand(request) : null;
+    const guide = !ticket ? templateGuide(request,this.templates(),command) : null;
+    if (guide) { this.beginTemplateGuide(guide,request); return; }
+    if (!ticket && !command && !this.data.workGuide && this.acceptChatNavigation(request)) return;
+    if (!ticket && !command && this.data.workGuide && await this.guideInput(draft)) return;
     if (command) return this.openWorkCommand(command);
     if (this.data.insufficient && !ticket) { this.setData({ error: '积分不足，请先去积分页面签到领取。' }); return; }
     if (!this.checkMode()) return;
     let message;
     try { message = ticket ? draft : workEntry.videoMessage(request, this.templates()); }
     catch (error) { this.setData({ error: error.message }); return; }
+    return this.sendChatRequest(message,{ticket,draft,interaction:this.data.workGuide&&!ticket?'chat':this.interaction()});
+  },
+  guideVideoMessage(message) { return workEntry.videoMessage(message,this.templates()); },
+  async sendChatRequest(message,{ticket,draft='',interaction,attachmentIds=this.data.attachmentIds}) {
+    const app = getApp(), sessionId = this.data.sessionId, generation = app._generation;
+    if (this.data.insufficient && !ticket) { this.setData({ error: '积分不足，请先去积分页面签到领取。' }); return false; }
     const pending = this._pendingSends || (this._pendingSends = new Set()); pending.add(sessionId);
     this.setData({ sending: true, error: '', focus: false, workPanel: null, workPanelCommand: '' });
     try {
-      const state = await app.mutate('/api/chat', { sessionId, message, interaction: this.interaction(), researchMode: this.requestResearchMode(), attachmentIds: this.data.attachmentIds, ...(ticket ? { voiceTicket: ticket } : {}) });
-      if (generation !== app._generation) return;
+      const state = await app.mutate('/api/chat', { sessionId, message, interaction, researchMode: interaction==='chat'?this.data.researchMode||'auto':'auto', attachmentIds, ...(ticket ? { voiceTicket: ticket } : {}) });
+      if (generation !== app._generation) return false;
       if (this.data.sessionId === sessionId) { this._offset = 0; this._recognized = null; this.setData({ prompt: '', cursor: 0, attachmentIds: [], attached: [], voiceReady: false }); }
-      else if (this._drafts && this._drafts[sessionId] && this._drafts[sessionId].prompt.trim() === draft) this._drafts[sessionId] = { prompt: '', cursor: 0, attachmentIds: [], error: '', researchMode: this._drafts[sessionId].researchMode };
+      else if (this._drafts && this._drafts[sessionId] && this._drafts[sessionId].prompt.trim() === draft) this._drafts[sessionId] = { ...this._drafts[sessionId], prompt: '', cursor: 0, attachmentIds: [], error: '' };
       this.render(app.state || state);
+      return true;
     } catch (error) {
-      if (generation !== app._generation) return;
+      if (generation !== app._generation) return false;
       if (this.data.sessionId === sessionId) { this.setData({ error: error.message }); if (error.code === 'INVALID_VOICE_TICKET') { this._recognized = null; this.setData({ voiceReady: false }); app.refresh().catch(() => {}); } }
       else if (this._drafts && this._drafts[sessionId]) this._drafts[sessionId].error = error.message;
+      return false;
     } finally { pending.delete(sessionId); if (generation === app._generation && this.data.sessionId === sessionId) this.setData({ sending: false }); }
   },
   templates() {
@@ -210,8 +238,8 @@ Page(Object.assign({
   },
   rotateSuggestions() {
     const data = this.data;
-    if (!this._visible || data.mode !== 'chat' || data.keyboardHeight || data.typing || data.focus || data.hasNewer || data.workPanel ||
-      data.sidebarOpen || data.pick || data.workCatalogOpen || data.workPreview || data.voiceConsentVisible ||
+    if (!this._visible || !data.empty || data.running || data.prompt || data.mode !== 'chat' || data.keyboardHeight || data.typing || data.focus || data.hasNewer || data.workPanel || data.workGuide || data.workNotice || data.workBatch || data.stickerProject ||
+      data.sidebarOpen || data.pick || data.workCatalogOpen || data.workPreview || data.voiceConsentVisible || data.researchMenuOpen ||
       data.sending || data.uploading || data.workBusy || data.modelChanging || data.creatingSession || data.voice !== 'idle') return;
     const next = workEntry.replaceSuggestion(data.visibleSuggestions);
     if (next !== data.visibleSuggestions) this.setData({ visibleSuggestions: next });
@@ -226,8 +254,8 @@ Page(Object.assign({
     const existing = this.data.prompt.trimStart();
     const previous = skillStarters.find(item => item.prompt && existing.startsWith(item.prompt));
     const text = previous ? existing.slice(previous.prompt.length) : existing;
-    const body = withoutTemplateMentions(text.trim(), templates.concat(skillStarters)).replace(/^[@＠](?:表情包动画视频|知识科普动态图视频|音乐\s?MV)(?=$|\s)\s*/, '');
-    const prefix = selected?.prompt || skill?.prompt || '@' + (skill ? skill.name : template.id) + ' ';
+    const body = withoutTemplateMentions(text.trim(), templates.concat(skillStarters)).replace(/^[@＠](?:表情包动画视频|知识科普动态图视频|轻喵气泡短剧|轻喵\s*30\s*秒\s*音乐\s*MV|音乐\s?MV)(?=$|\s)\s*/, '');
+    const prefix = selected?.prompt || (skill && this.data.workCatalogOpen ? '@'+skill.name+' ' : skill?.prompt) || '@' + (skill ? skill.name : template.id) + ' ';
     const mention = prefix.match(/^[@＠]\S+\s/);
     let prompt = prefix;
     if (body) prompt = skill ? prefix + body : mention ? mention[0] + body : body + '\n' + prefix;
@@ -258,7 +286,7 @@ Page(Object.assign({
   },
   canUseWorkHint() {
     const data = this.data;
-    return Boolean(data.workHint && data.empty && data.mode === 'chat' && !data.prompt && !data.typing && !data.focus && !data.keyboardHeight && !data.workPanel && !data.workBusy && !data.modelChanging && !data.sending && !data.creatingSession && !data.uploading && data.voice === 'idle');
+    return Boolean(data.workHint && data.empty && data.mode === 'chat' && !data.prompt && !data.typing && !data.focus && !data.keyboardHeight && !data.workPanel && !data.workGuide && !data.workBusy && !data.modelChanging && !data.sending && !data.creatingSession && !data.uploading && data.voice === 'idle');
   },
   acceptWorkHint() {
     if (!this.canUseWorkHint()) return;
@@ -349,7 +377,14 @@ Page(Object.assign({
   suggestion(event) {
     this.setData({ prompt: event.currentTarget.dataset.text, templateName: '', cursor: event.currentTarget.dataset.text.length, editorCursor: event.currentTarget.dataset.text.length, focus: true });
   },
-  expand(event) { const id = event.currentTarget.dataset.id; this._expanded = this._expanded[id] ? {} : { [id]: true }; this.render(getApp().state); },
+  expand(event) {
+    const {id,kind}=event.currentTarget.dataset;
+    if(!['reply','process'].includes(kind))return;
+    const key=kind+':'+id, previous=this._expanded[key];
+    this._expanded=Object.fromEntries(Object.entries(this._expanded).filter(([entry])=>!entry.startsWith(kind+':')));
+    if(!previous)this._expanded[key]=true;
+    this.render(getApp().state);
+  },
   older() { this._offset += 50; this._expanded = {}; this.render(getApp().state); },
   latest() { this._offset = 0; this._expanded = {}; this.render(getApp().state); this.scroll(); },
   async changeModel(event) {
@@ -411,7 +446,19 @@ Page(Object.assign({
     return this.data.mode === 'chat' && !template && !isSkillPrompt(this.data.prompt) && !workEntry.explicitWork(this.data.prompt.trim()) ? 'chat' : 'create';
   },
   requestResearchMode() { return this.interaction() === 'chat' ? this.data.researchMode || 'auto' : 'auto'; },
-  research(event) { if (this.data.sending || this.data.voice !== 'idle') return; if(!this.data.researchAvailable){notify(new Error('此功能需要连接 0.2.8 本地后端，正式后端尚未更新。'));return;}const mode = event.currentTarget.dataset.mode; this.setData({ researchMode: this.data.researchMode === mode ? 'auto' : mode }); },
+  toggleResearchMenu() {
+    if (this.data.sending || this.data.voice !== 'idle' || this.data.mode !== 'chat' || this.data.templateName || this.data.workPanel || this.data.workGuide) return;
+    this.setData({researchMenuOpen:!this.data.researchMenuOpen});
+  },
+  closeResearchMenu() { if (this.data.researchMenuOpen) this.setData({researchMenuOpen:false}); },
+  research(event) {
+    const mode = event.currentTarget.dataset.mode;
+    if (this.data.sending || this.data.voice !== 'idle' || !researchModes.some(option=>option.id===mode)) return;
+    this.closeResearchMenu();
+    if (mode!=='auto' && !this.data.researchAvailable) { notify(Error('当前服务暂未启用联网搜索和深度探索。')); return; }
+    this.setData({researchMode:mode});
+    this.saveDraft();
+  },
   checkMode() {
     if (this.requestResearchMode() !== 'auto' && !this.data.researchAvailable) { this.setData({error:'请连接 0.2.8 本地后端后再使用联网搜索或深度探索。'}); return false; }
     if (this.interaction() === 'create' || getApp().state && getApp().state.features && getApp().state.features.conversationModes) return true;
@@ -464,15 +511,50 @@ Page(Object.assign({
     if (this.data.creatingSession || this.data.uploading || this.data.sending || this.data.voice !== 'idle') return;
     if (!requireLogin()) return;
     const app = getApp();
-    this.setData({ pick: true, attachmentLimit: attachmentLimit(app.state), sources: app.state.media.filter(item => !item.character).slice().reverse().slice(0, 100).map(item => Object.assign(mediaView(item, app.client), { selected: this.data.attachmentIds.includes(item.id) })) });
+    if (!this.data.pick) {
+      this._sourceLimit = 30;
+      this.setData({pick:true,focus:false,sourceQuery:'',sourceKind:'all',sourceKinds,sourceFolderId:'all',attachmentLimit:attachmentLimit(app.state)});
+    }
+    this.filterSources();
+  },
+  filterSources() {
+    const app = getApp(), state = app.state;
+    if (!this.data.pick || !state) return;
+    const needle = this.data.sourceQuery.trim().toLowerCase(), generated = new Set((state.artifacts||[]).map(item=>item.mediaId).filter(Boolean));
+    const folders = [{id:'all',name:'全部文件夹'}, {id:'none',name:'未分类'}, ...(state.mediaFolders||[])];
+    const folderIndex = Math.max(0,folders.findIndex(folder=>folder.id===this.data.sourceFolderId));
+    const folder = folders[folderIndex].id, kind = this.data.sourceKind;
+    const matches = (state.media||[]).filter(item=>isInputMaterial(item,generated) &&
+      (kind==='all'||kind===item.kind) && (folder==='all'||(folder==='none'?!item.folderId:folder===item.folderId)) &&
+      (item.name+' '+(item.archive?.tags||[]).join(' ')).toLowerCase().includes(needle)).reverse();
+    const sources = matches.slice(0,this._sourceLimit).map(item=>({...mediaView(item,app.client), selected:this.data.attachmentIds.includes(item.id),
+      label:sourceKinds.find(option=>option.id===item.kind)?.name || '素材', icon:item.kind==='video'?'films':item.kind==='audio'?'voice':'library'}));
+    this.setData({sources,sourceFolders:folders,sourceFolderIndex:folderIndex,sourceMore:matches.length>sources.length});
     loadThumbnails(this, 'sources', app.client);
   },
-  closePick() { this.setData({ pick: false }); }, noop() {},
+  sourceSearch(event) { this._sourceLimit=30; this.setData({sourceQuery:event.detail.value}); this.filterSources(); },
+  sourceFilter(event) { this._sourceLimit=30; this.setData({sourceKind:event.currentTarget.dataset.id}); this.filterSources(); },
+  sourceFolder(event) { this._sourceLimit=30; this.setData({sourceFolderId:this.data.sourceFolders[Number(event.detail.value)]?.id || 'all'}); this.filterSources(); },
+  moreSources() { this._sourceLimit+=30; this.filterSources(); },
+  sourceImport() {
+    const session = this.data.sessionId, generation = getApp()._generation;
+    wx.showActionSheet({itemList:['相册 / 拍摄','聊天文件 / 音频','Word / 文本','导入实况照片说明'],success:result=>{
+      if (!this._visible || !this.data.pick || generation!==getApp()._generation || session!==this.data.sessionId) return;
+      if (result.tapIndex===3) return this.livePhotoHelp();
+      return this.upload({currentTarget:{dataset:{audio:result.tapIndex===1?'yes':'',document:result.tapIndex===2?'yes':''}}});
+    }});
+  },
+  closePick() {
+    this.setData({pick:false,sources:[]});
+    if (this._thumbnailGenerations) this._thumbnailGenerations.sources = (this._thumbnailGenerations.sources||0)+1;
+  }, noop() {},
   select(event) {
     const id = event.currentTarget.dataset.id, ids = this.data.attachmentIds;
+    if (!this.data.pick || !this.data.sources.some(item=>item.id===id)) return;
     if (!ids.includes(id) && ids.length >= attachmentLimit(getApp().state)) { notify(new Error('每条指令最多附加 ' + attachmentLimit(getApp().state) + ' 个素材，可分次制作。')); return; }
     this.setData({ attachmentIds: ids.includes(id) ? ids.filter(value => value !== id) : ids.concat(id) });
-    this.render(getApp().state); this.pick();
+    this.render(getApp().state);
+    this.setData({sources:this.data.sources.map(item=>item.id===id?{...item,selected:!ids.includes(id)}:item)});
   },
   removeAttachment(event) { this.setData({ attachmentIds: this.data.attachmentIds.filter(id => id !== event.currentTarget.dataset.id) }); this.render(getApp().state); },
   async sourceMenu(event){const id=event.currentTarget.dataset.id,item=(getApp().state.media||[]).find(m=>m.id===id);if(!item)return;const choice=await new Promise(resolve=>wx.showActionSheet({itemList:['查看素材','重命名','删除素材'],success:r=>resolve(r.tapIndex),fail:()=>resolve(-1)}));if(choice===0)return this.openAttachment(event);if(choice===1)return require('../../utils/manage').rename(this,'/api/media/'+encodeURIComponent(id),'name',item.name);if(choice===2){await require('../../utils/manage').deleteMedia(this,id);if(this.data.pick)this.pick();}},
@@ -531,4 +613,4 @@ Page(Object.assign({
   voiceRelease() { this._voice.release(); },
   voiceMove(event) { if (event.touches && event.touches[0] && this._pressY - event.touches[0].clientY > 70) this._voice.cancel(); },
   voiceCancel() { this._voice.cancel(); },
-}, workActions.methods, accountEditor.methods));
+}, workActions.methods, guideActions.methods, accountEditor.methods));

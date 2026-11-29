@@ -26,6 +26,11 @@ export interface StickerTask {
   bgm: boolean;
   sceneIds: string[];
   captions: string[];
+  dialogue?: {
+    roles: [string, string];
+    speakers: Array<0 | 1>;
+    beatSeconds: number[];
+  };
 }
 export interface StickerDelivery {
   mode?: 'static' | 'dynamic';

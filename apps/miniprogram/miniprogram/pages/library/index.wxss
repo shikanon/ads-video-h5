@@ -1,9 +1,13 @@
 .resource-home .wallet-label, .resource-home .wallet-balance { display:block; }
 .resource-home .wallet-balance { margin-top:6rpx; }
 .resource-entries { display:flex; flex-direction:column; gap:16rpx; }
-.resource-entry {
+.theme-surface .resource-entry {
   display:flex;
   align-items:center;
+  box-sizing:border-box;
+  width:100%;
+  margin:0;
+  text-align:left;
   gap:16rpx;
   min-height:96rpx;
   padding:16rpx 24rpx;
@@ -12,7 +16,7 @@
   background:var(--lm-paper);
   color:var(--lm-ink);
 }
-.resource-entry-pressed { background:var(--lm-soft); }
+.theme-surface .resource-entry-pressed { background:var(--lm-soft); }
 .theme-surface .resource-entry-icon { width:42rpx; height:42rpx; flex-basis:42rpx; }
 .resource-entry-label { flex:1; font-size:30rpx; font-weight:600; }
 .resource-entry-count { color:var(--lm-muted); font-size:24rpx; }

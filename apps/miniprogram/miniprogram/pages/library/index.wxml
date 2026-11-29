@@ -14,18 +14,24 @@
       </view>
     </button>
     <view class="resource-entries">
-      <navigator class="resource-entry" url="/pages/materials/index" hover-class="resource-entry-pressed">
+      <button class="resource-entry" bindtap="openResource" data-id="materials" hover-class="resource-entry-pressed">
         <image class="ui-icon resource-entry-icon" src="{{icons.library}}" mode="aspectFit" aria-hidden="true"/>
         <text class="resource-entry-label">素材</text>
-        <text class="resource-entry-count">{{loadingState ? '…' : materialCount + ' 项'}}</text>
+        <text class="resource-entry-count">{{openingResource === 'materials' ? '正在打开…' : loadingState ? '…' : materialCount + ' 项'}}</text>
         <text class="resource-entry-arrow" aria-hidden="true">›</text>
-      </navigator>
-      <navigator class="resource-entry" url="/pages/films/index" hover-class="resource-entry-pressed">
+      </button>
+      <button class="resource-entry" bindtap="openResource" data-id="products" hover-class="resource-entry-pressed">
+        <image class="ui-icon resource-entry-icon" src="{{icons.create}}" mode="aspectFit" aria-hidden="true"/>
+        <text class="resource-entry-label">产物</text>
+        <text class="resource-entry-count">{{openingResource === 'products' ? '正在打开…' : '表情包、样张等'}}</text>
+        <text class="resource-entry-arrow" aria-hidden="true">›</text>
+      </button>
+      <button class="resource-entry" bindtap="openResource" data-id="films" hover-class="resource-entry-pressed">
         <image class="ui-icon resource-entry-icon" src="{{icons.films}}" mode="aspectFit" aria-hidden="true"/>
         <text class="resource-entry-label">成片</text>
-        <text class="resource-entry-count">{{loadingState ? '…' : filmCount + ' 项'}}</text>
+        <text class="resource-entry-count">{{openingResource === 'films' ? '正在打开…' : loadingState ? '…' : filmCount + ' 项'}}</text>
         <text class="resource-entry-arrow" aria-hidden="true">›</text>
-      </navigator>
+      </button>
     </view>
     <view class="quiet resource-version">轻喵LightMao · {{version}}<view>微信账号独立保存作品与积分。</view></view>
   </view>

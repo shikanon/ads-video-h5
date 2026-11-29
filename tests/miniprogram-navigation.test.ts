@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { capturePage, recorderFixture } from './fixtures/nativeClient';
+import { capturePage, miniRequire, recorderFixture } from './fixtures/nativeClient';
 
 const event = (dataset: Record<string, string>) => ({ currentTarget: { dataset } });
 const template = (id = 'video-style-interface') => ({ id, name: '界面动效', description: '产品演示', skillName: id, defaults: { seconds: 12 } });
@@ -13,6 +13,33 @@ function fixture() {
   const wx: any = { switchTab: (options: any) => calls.push(options), navigateTo: (options: any) => calls.push(options), showToast: (options: any) => calls.push(options), pageScrollTo() {}, showShareMenu() {}, getRecorderManager: recorderFixture };
   return { app, wx, state, calls };
 }
+
+test('the navigation map covers registered pages and turns a verified suggestion into a user-triggered visit',async t=>{
+  const guide=miniRequire('./miniprogram/utils/app-guide');
+  const registration=miniRequire('./miniprogram/app.json');
+  const registered=new Set<string>(registration.pages);
+  const covered=new Set<string>(guide.flatMap((item:any)=>item.page?[item.page]:item.route?[item.route.slice(1).split('?')[0]]:[]));
+  assert.deepEqual([...registered].filter(page=>!covered.has(page)),[]);
+  assert.equal(new Set(guide.map((item:any)=>item.id)).size,guide.length);
+  for(const entry of guide.filter((item:any)=>item.route)) assert.ok(registered.has(entry.route.slice(1).split('?')[0]));
+  const f=fixture(),chat=await capturePage('chat',f.app,f.wx);chat.onLoad();chat.onShow();
+  t.after(()=>chat.onUnload());
+  f.state.sessions[0].messages=[
+    {id:'question',role:'user',text:'制作归档在哪？'},
+    {id:'reply',role:'assistant',text:'到素材页打开制作归档。需要直达吗？',navigationId:'production'},
+    {id:'bad',role:'assistant',text:'错误入口',navigationId:'/pages/unknown/index'},
+  ];
+  chat.render(f.state);
+  assert.equal(chat.data.messages[2].navigation,undefined);
+  assert.equal(f.calls.filter(row=>row.url).length,0);
+  chat.guideNavigationTap(event({id:'/pages/unknown/index'}));
+  assert.equal(f.calls.filter(row=>row.url).length,0);
+  chat.guideNavigationTap(event({id:'production'}));
+  assert.equal(f.calls.filter(row=>row.url).at(-1)?.url,'/pages/materials/index?collection=production');
+  const materials=await capturePage('materials',f.app,f.wx);
+  materials.onLoad({collection:'production'});
+  assert.equal(materials.data.collection,'production');
+});
 
 test('tools template selection fills its own editable draft without sending or changing the chat',async()=>{
   const f=fixture(),chat=await capturePage('chat',f.app,f.wx);chat.onLoad();chat.onShow();chat.setData({prompt:'原对话草稿'});chat.onHide();
@@ -94,6 +121,32 @@ test('late material thumbnail downloads cannot update hidden materials or the fi
 test('news and editing starters fill a local tool prompt without starting a paid task',async()=>{
  const f=fixture(),gallery=await capturePage('templates',f.app,f.wx);gallery.onLoad();gallery.onShow();await tick();await gallery.category(event({id:'video'}));
  gallery.chooseTemplate(event({id:'qingjian-hot-video'}));assert.match(gallery.data.prompt,/新闻/);assert.equal(f.state.jobs.length,0);assert.equal(f.app.pendingTemplate,undefined);gallery.onHide();
+});
+
+test('products include saved sticker projects and review files but exclude render nodes and final films',async()=>{
+  const f=fixture(),createdAt='2026-11-29';
+  f.state.artifacts=[
+    {id:'pack-zip',kind:'sticker-pack',name:'角色表情包.zip',createdAt,sticker:{packId:'custom-pack'}},
+    {id:'preview',kind:'video',name:'音乐样片',reviewPreview:true,createdAt},
+    {id:'node',kind:'video',name:'作品 · 节点1（无声）',createdAt},
+    {id:'film',kind:'video',name:'最终成片',createdAt},
+  ];
+  f.app.client.request=async(route:string)=>{
+    assert.equal(route,'/api/sticker-projects');
+    return {projects:[
+      {id:'pack',packId:'custom-pack',ready:true,recipe:{name:'角色表情包'},completed:[{}],createdAt,sessionId:'one'},
+      {id:'sample',recipe:{name:'动作测试'},completed:[{}],createdAt},
+    ]};
+  };
+  const page=await capturePage('products',f.app,f.wx);
+  page.onShow();await tick();
+  assert.deepEqual(Array.from(page.data.items,(row:any)=>row.id),['preview','pack','sample']);
+  page.selectKind(event({id:'sticker-pack'}));
+  page.search({detail:{value:'动作'}});
+  assert.deepEqual(Array.from(page.data.items,(row:any)=>row.id),['sample']);
+  page.open(event({id:'sample'}));
+  assert.match(f.calls.at(-1).url,/sticker-studio\/index\?projectId=sample/);
+  page.onHide();
 });
 
 test('resource menu keeps operations available and drops a choice after leaving the page', async () => {

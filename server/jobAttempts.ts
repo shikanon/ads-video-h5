@@ -86,6 +86,6 @@ export function jobFailureMessage(error: unknown, stage: string | undefined, sec
   if(audioFailure)return `配音服务返回异常（HTTP ${audioFailure.status}），任务停在「${where}」。已完成的步骤会保留，请稍后重试。`;
   if (isTransientExecutionError(error) || failure.retryExhausted) return `服务连接暂时中断${failure.retryExhausted ? '，自动恢复后仍未成功' : ''}。任务停在「${where}」，可以重试；已生成的作品会保留。`;
   const message = failure.message.replace(/TEXT_TRANSPORT_FINAL/g, '').trim();
-  if (/API Key|模型尚未配置|会话或消息|素材|剪辑方案|Pi Agent|对话回复|图片描述|口播文案|BGM|Pixabay|音频|语义分句|字幕|分句|特效|工作流未完成|研究|教学视频|形象|动画|旁白|校验|预算|来源|审查/.test(message)) return message;
+  if (/API Key|模型尚未配置|会话或消息|素材|剪辑方案|Pi Agent|对话回复|图片描述|口播文案|BGM|Pixabay|音频|语义分句|字幕|分句|特效|工作流未完成|研究|教学视频|形象|动画|旁白|校验|预算|来源|审查|服务器制作空间不足/.test(message)) return message;
   return `任务在「${where}」未能完成，请重试。若再次失败，请联系管理员查看本次任务记录。`;
 }

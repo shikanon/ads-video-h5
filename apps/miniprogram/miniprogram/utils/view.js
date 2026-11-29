@@ -1,5 +1,7 @@
 const { brandText } = require('./brand');
 const {projectLinks}=require('./project-links');
+const navigation = require('./app-guide');
+const { isRenderPart } = require('./resource-kinds');
 const active = job => ['queued', 'running', 'stopping'].includes(job.status);
 const labels = { queued: '等待处理', running: '制作中', stopping: '正在停止', cancelled: '已停止', succeeded: '已完成', failed: '未完成' };
 const creditKinds = { share_reward:'作品分享奖励', service_refund:'服务故障退回',signup_grant: '注册赠送', daily_checkin: '每日签到', daily_grant: '每日赠送', special_grant: '特殊账户额度', model_usage: '模型调用', usage_pending: '用量待核对' };
@@ -30,49 +32,65 @@ function quietChat(job) {
     !['web', 'deep'].includes(job.researchMode) && !(job.workflow || []).some(step => /research|search|fetch_url|browse/.test(step.tool || '')));
 }
 function chatReplyText(message) {
-  // Answer sections are actual reply content, unlike workflow commentary.
-  // Keep them readable when removing the task-details drawer from plain chat.
-  const paragraphs = (message.parts || []).filter(part => part.phase === 'commentary' && /^answer-\d+$/.test(part.id)).map(part => brandText(part.text));
-  paragraphs.push(brandText(message.text));
+  const paragraphs = [brandText(message.text), ...(message.parts || [])
+    .filter(part => part.phase === 'commentary' && /^answer-\d+$/.test(part.id)).map(part => brandText(part.text))];
   return [...new Set(paragraphs.flatMap(text => String(text || '').split(/\n\s*\n/)).map(text => text.trim()).filter(Boolean))].join('\n\n');
 }
-function replyGuidance({ retryable, projectLinks: links, artifacts, recordCount, long, open }) {
-  const guidance = [];
-  if (retryable) guidance.push('这次没跑完。点「重试」，我会用原来的要求再跑一次。');
-  const projectActions = [...new Set(links.filter(link => link.kind !== 'artifact').map(link => '「' + link.label + '」'))];
-  if (projectActions.length) guidance.push('想查看项目进度或接着编辑，可以点' + projectActions.join('或') + '。');
-  const resultActions = [...new Set(links.filter(link => link.kind === 'artifact').map(link => '「' + link.label + '」'))];
-  if (artifacts.length) resultActions.push('作品名');
-  if (resultActions.length) guidance.push('点' + resultActions.join('或') + '预览作品。');
-  if (artifacts.length) {
-    guidance.push('要带走文件，点「下载」，按微信提示操作。');
-    if (artifacts.some(artifact => artifact.hasProject)) guidance.push('想保留可编辑工程，点「下载工程」。');
-    if (artifacts.some(artifact => artifact.kind === 'video')) guidance.push('想复用视频结构，点「提炼模板」，我会把模板草稿存进笔记。');
-  }
-  if (!open && recordCount) guidance.push('想知道我做了哪些处理，点「查看 ' + recordCount + ' 条处理记录」。');
-  else if (!open && long) guidance.push('想看完整回答，点「展开全文」。');
-  return guidance.join('\n');
+function shortReply(text, limit, summaryFirst) {
+  const firstParagraph = summaryFirst ? text.split(/\n\s*\n/, 1)[0] : text;
+  if (firstParagraph.length <= limit) return firstParagraph;
+  const head = firstParagraph.slice(0, limit);
+  const ends = Array.from(head.matchAll(/[。！？\n]/gu));
+  const end = ends.length ? ends[ends.length-1].index+1 : 0;
+  return end >= limit/2 ? head.slice(0,end).trimEnd() : head.trimEnd()+'…';
 }
+
+const artifactKinds = { video:'视频', image:'图片', audio:'音频', game:'互动作品', 'sticker-pack':'表情套装', document:'文档' };
+const artifactIcons = { video:'films', image:'library', audio:'voice', game:'idea', 'sticker-pack':'create', document:'library' };
+
+function artifactCard(item, client) {
+  const detail = artifactView(item, client);
+  return { ...detail, kindLabel:artifactKinds[item.kind]||'文件', icon:artifactIcons[item.kind]||'library',
+    playable:item.kind==='game'?'打开':'预览', canDownload:Boolean(item.downloadUrl||item.url), hasProject:Boolean(item.projectUrl) };
+}
+
+function linkedCards(state, client, ids, links) {
+  const references=new Set([...(ids||[]), ...links.filter(link=>link.kind==='artifact').map(link=>link.artifactId)]);
+  return [...references].map(id=>(state.artifacts||[]).find(item=>item.id===id)).filter(item=>item&&!isRenderPart(item)).map(item=>artifactCard(item,client));
+}
+
 function chatView(state, client, expanded, count, offset) {
   const session = state.sessions.find(item => item.id === state.activeSessionId);
   const all = session ? session.messages : [];
   const end = Math.max(0, all.length - (offset || 0)), start = Math.max(0, end - (count || 50));
   const messages = all.slice(start, end).map(message => {
     const job = state.jobs.find(job => job.id === message.jobId);
-    const quiet = quietChat(job), open = Boolean(expanded && expanded[message.id]);
-    const parts = quiet ? [] : (message.parts || []).filter(part => part.phase === 'commentary');
-    const text = (message.role === 'assistant' ? quiet ? chatReplyText(message) : brandText(message.text) : message.text) || '';
     const assistant = message.role === 'assistant';
-    const row = { id: message.id, role: message.role, date: beijingTime(message.createdAt), quiet, text: !open && text.length > 1600 ? text.slice(0, 1600) + '…' : text, long: text.length > 1600, open, parts: open ? parts.slice(-40).map(part => ({ id: part.id, text: brandText(part.text).slice(0, 20000) })) : [], partCount: parts.length, recordCount: quiet ? 0 : parts.length + (job && job.workflow || []).length, job: jobView(job, open && !quiet), projectLinks: assistant ? projectLinks(message, job, state) : [], attachments: (message.attachmentIds || []).map(id => state.media.find(item => item.id === id)).filter(Boolean).map(item => mediaView(item, client)), artifacts: (message.artifactIds || []).map(id => state.artifacts.find(item => item.id === id)).filter(Boolean).map(item => ({ ...artifactView(item, client), hasProject: Boolean(item.projectUrl) })) };
+    const quiet = quietChat(job), open = Boolean(expanded?.['process:'+message.id] || expanded?.[message.id]);
+    const replyOpen = Boolean(expanded?.['reply:'+message.id] || expanded?.[message.id]);
+    const parts = quiet ? [] : (message.parts || []).filter(part => part.phase === 'commentary' && !/^answer-\d+$/.test(part.id));
+    const text = (assistant ? (message.text || !job || !active(job) ? chatReplyText(message) : '') : message.text) || '';
+    const links = assistant ? projectLinks(message,job,state) : [];
+    const artifacts = linkedCards(state,client,message.artifactIds,links);
+    const excerpt = assistant ? shortReply(text,artifacts.length||links.length?160:320,Boolean(artifacts.length||links.length)) : shortReply(text,1600,false);
+    const row = { id:message.id, role:message.role, date:beijingTime(message.createdAt), quiet,
+      text:replyOpen?text:excerpt, long:excerpt!==text, replyOpen, open,
+      parts:open?parts.slice(-40).map(part=>({id:part.id,text:String(brandText(part.text)||'').slice(0,20000)})):[],
+      partCount:parts.length, recordCount:quiet?0:parts.length+(job?.workflow||[]).length, job:jobView(job,open&&!quiet),
+      projectLinks:links.filter(link=>link.kind!=='artifact'),
+      attachments:(message.attachmentIds||[]).map(id=>state.media.find(item=>item.id===id)).filter(Boolean).map(item=>mediaView(item,client)), artifacts };
     row.retryable = Boolean(assistant && job?.status === 'failed' && !job.stickerGenerationTask && job.cancelReason !== 'superseded');
-    if (assistant) row.guidance = replyGuidance(row);
+    if (assistant) {
+      const destination = navigation.find(item=>item.id===message.navigationId&&(item.route||item.action));
+      if(destination)row.navigation={id:destination.id,name:destination.name};
+    }
     return row;
   });
   const currentJobs = state.jobs.filter(job => job.sessionId === state.activeSessionId && active(job));
   if (end === all.length) for (const job of currentJobs) {
     if (!all.some(m => m.role === 'assistant' && m.jobId === job.id)) {
-      const row = { id: 'pending-' + job.id, role: 'assistant', date: '', quiet: quietChat(job), text: '', long: false, open: false, parts: [], partCount: 0, recordCount: 0, job: jobView(job, false), projectLinks: projectLinks({}, job, state), artifacts: [] };
-      messages.push({ ...row, guidance: replyGuidance(row) });
+      const links=projectLinks({},job,state);
+      messages.push({ id: 'pending-' + job.id, role: 'assistant', date: '', quiet: quietChat(job), text: '', long: false, open: false, parts: [], partCount: 0, recordCount: 0, job: jobView(job, false), projectLinks:links.filter(link=>link.kind!=='artifact'), artifacts:linkedCards(state,client,[],links) });
     }
   }
   return { sessionId: state.activeSessionId, title: session && session.title || '新会话', messages, hasOlder: start > 0, hasNewer: end < all.length, empty: !all.length, running: currentJobs.length > 0, balance: points(state.credits && state.credits.balance || 0), insufficient: Boolean(state.credits && state.credits.balance <= 0) };

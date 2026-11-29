@@ -2,10 +2,19 @@ import type { VideoTemplate } from '../shared/videoTemplates';
 import { Type } from 'typebox';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 export interface PublicSkill { id:string;name:string;category:string;needs:string;delivers:string;entry:string;status:'available'|'needs-configuration';limit:string; }
-export function isCapabilityInquiry(prompt:string){return /(?:你|轻喵|小程序).{0,12}(?:能做什么|会做什么|有什么功能|有哪些功能|有哪些技能|有哪些模板|支持哪些|能帮我做什么)|(?:介绍|列出|看看).{0,8}(?:你的|轻喵的).{0,8}(?:技能|功能|模板)/i.test(prompt);}
+export function isReferenceVideoInquiry(prompt: string) {
+  const mentionsReference = /参考(?:的视频|视频|片)|拉片|MV\s*复刻|别人(?:的|给的|拍的|剪的)视频/iu.test(prompt);
+  const asksAboutOurEditing = /(?:你|轻喵|小程序).{0,30}(?:剪法|剪辑手法|剪辑方式)/u.test(prompt);
+  return (mentionsReference || asksAboutOurEditing) &&
+    /能不能|能否|支持|会不会|(?:能|会|可以)(?:自动)?(?:识别|分析|看出|学|借鉴|复用|照着)|怎么|如何|在哪|哪里|什么|介绍|区别|吗[？?。！!\s]*$/u.test(prompt);
+}
+export function isCapabilityInquiry(prompt:string){return isReferenceVideoInquiry(prompt)||/(?:你|轻喵|小程序).{0,12}(?:能做什么|会做什么|有什么功能|有哪些功能|有哪些技能|有哪些模板|支持哪些|能帮我做什么)|(?:介绍|列出|看看).{0,8}(?:你的|轻喵的).{0,8}(?:技能|功能|模板)/i.test(prompt);}
 export function publicSkillGuide(templates:VideoTemplate[],ready:{text:boolean;image:boolean;audio:boolean;understanding?:boolean;game?:boolean}):PublicSkill[]{
   const skills:PublicSkill[]=[
-    {id:'qingjian-mv-recreation',name:'原素材MV复刻',category:'音乐MV',needs:'参考片、配乐与原素材',delivers:'实际抽帧依据、可修改分镜、20秒样片、节点视频与整片',entry:'已有复刻项目可点对应回复下方的「查看MV复刻项目」。用现有素材剪普通 MV，可在对话发送「@音乐MV」',status:ready.text&&ready.understanding?'available':'needs-configuration',limit:'最多100个原素材、10分钟；先确认分镜和样片；不生成角色，不复制参考片冒充新成片'},
+    {id:'lightmao-story',name:'轻喵气泡短剧',category:'剧情动画',needs:'片名、两个角色名、左／右角色的六句原创台词',delivers:'使用现有轻喵表情动作的横版 MP4、封面和可编辑工程',entry:'在小程序对话发送「@轻喵气泡短剧」，填写台词，核对后点「制作六句短剧」',status:'available',limit:'可以调台词、动作顺序和停留时间；如原画帧抖动，需要先提供修好后的透明序列帧'},
+    {id:'lightmao-30s-mv',name:'轻喵 30 秒音乐 MV',category:'音乐MV',needs:'原素材文件夹、已获发布授权的音源；可选已校对的歌词和时间码',delivers:'30 秒横版 1080p 成片，可在对话准备发布与保留模板',entry:'在小程序对话发送「@轻喵30秒音乐MV」，选择素材和音源，核对预计积分后提交',status:ready.text&&ready.understanding?'available':'needs-configuration',limit:'可以用原素材重剪；文件播放、画面观感和发布授权需要逐项核对。无已校对时间码时保留无歌词版'},
+    {id:'film-analysis',name:'拉片分析',category:'素材分析',needs:'一段已导入素材库的参考视频',delivers:'镜头起止时间、场景、景别、构图、抽帧可见的画面变化和每个镜头的复用建议',entry:'「资源 → 素材 → 拉片工作台」，选视频后点「开始拉片分析」',status:ready.understanding?'available':'needs-configuration',limit:'自动检测边界和抽帧解读需要预览核对，抽帧不足时应明确无法判断'},
+    {id:'qingjian-mv-recreation',name:'原素材MV复刻',category:'音乐MV',needs:'参考视频、配乐和自己的原素材',delivers:'参考片的构图、叙事顺序和可见转场等剪辑方式，可为原素材生成可修改的分镜、样片和整片',entry:'已有复刻项目点「查看MV复刻项目」；新项目可进入「MV 复刻」，分别选参考片、配乐和原素材',status:ready.text&&ready.understanding?'available':'needs-configuration',limit:'普通复刻主要支持硬切和短叠化，先确认分镜和样片；精确卡点、复杂特效和逐帧运镜需人工核对，参考片仅用于分析'},
     {id:'research',name:'联网查证与深度探索',category:'研究',needs:'问题、领域或来源链接',delivers:'带原文依据与限制的答复',entry:'在对话输入框上方点「联网搜索」或「深度探索」，输入问题并发送',status:ready.text?'available':'needs-configuration',limit:'以本轮实际检索为准，不承诺已读取不可访问网页'},
     {id:'qingjian-hot-video',name:'热点新闻图解',category:'新闻',needs:'领域、主题、时效要求；不强制上传素材',delivers:'核验后的脚本、图解、旁白与视频',entry:'在轻喵对话说「制作一个新闻资讯视频，主题……」并发送',status:ready.text&&ready.audio?'available':'needs-configuration',limit:'时效和证据不足会明确报告；不自动发抖音'},
     {id:'qingjian-teaching-video',name:'知识教学视频',category:'知识',needs:'知识点、受众和大致时长',delivers:'有依据的讲解、图解、旁白与成片',entry:'在对话输入框旁点「@」选「知识科普动态图视频」，写下知识点并发送',status:ready.text&&ready.audio?'available':'needs-configuration',limit:'没有真实实验不能宣称实测'},

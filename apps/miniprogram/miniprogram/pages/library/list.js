@@ -5,6 +5,7 @@ const { notify, withSession, hide, requireLogin, guestState } = require('../../u
 const { chooseFiles, uploadMedia, livePhotoHelp } = require('../../utils/upload');
 const { loadThumbnails, coverError } = require('../../utils/thumbnails');
 const { collectionOf, isProduction } = require('../../utils/media-collections');
+const { isFilm } = require('../../utils/resource-kinds');
 const emptySelection = { selecting: false, selectedIds: [], pickingFolder: false };
 module.exports = section => ({
   onShareAppMessage: shareAppMessage,
@@ -14,7 +15,7 @@ module.exports = section => ({
   onLoad(query = {}) {
     this._limit = 30;
     this._generation = getApp()._generation;
-    this._initialCollection = section === 'materials' && query.collection === 'clips' ? 'clips' : 'library';
+    this._initialCollection = section === 'materials' && ['clips','production'].includes(query.collection) ? query.collection : 'library';
     this.setData({ folderId: 'all', folders: [], collection: this._initialCollection });
   },
   onShow() {
@@ -35,13 +36,14 @@ module.exports = section => ({
     const existing = new Set((films ? state.artifacts : state.media).map(item => item.id));
     const selectedIds = this.data.selectedIds.filter(id => existing.has(id));
     this.setData({ folders, folderId, folderName: folders.find(folder => folder.id === folderId)?.name || '', selectedIds });
-    const source = films ? state.artifacts.filter(a=>!a.productionOnly) : state.media.filter(item => !item.character && (this.data.collection === 'clips' ? Boolean(item.archive) && collectionOf(item) === 'library' : collectionOf(item) === this.data.collection));
-    const kindFilters = [{ id: 'all', name: '全部' }, { id: 'video', name: '视频' }, { id: 'image', name: '图片' }, { id: 'audio', name: '音频' }].concat(films ? [{ id: 'sticker-pack', name: '表情包' }, { id: 'game', name: '游戏' }] : [{id:'document',name:'文档'}]);
+    const source = films ? state.artifacts.filter(isFilm) : state.media.filter(item => !item.character && (this.data.collection === 'clips' ? Boolean(item.archive) && collectionOf(item) === 'library' : collectionOf(item) === this.data.collection));
+    const kindFilters = films ? [{id:'all',name:'全部'},{id:'video',name:'视频'},{id:'game',name:'游戏'}] : [{id:'all',name:'全部'},{id:'video',name:'视频'},{id:'image',name:'图片'},{id:'audio',name:'音频'},{id:'document',name:'文档'}];
     const kindCounts = { all: source.length }; for (const item of source) kindCounts[item.kind] = (kindCounts[item.kind] || 0) + 1;
     this.setData({ kindFilters, kindCounts });
     if (films) {
       const needle = this.data.query.trim().toLowerCase();
-      const all = state.artifacts.filter(item => !item.productionOnly && (this.data.filter === 'all' || item.kind === this.data.filter) && item.name.toLowerCase().includes(needle)).slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const all = source.filter(item => (this.data.filter === 'all' || item.kind === this.data.filter) && (item.name || '').toLowerCase().includes(needle))
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
       this.setData({ items: all.slice(0, this._limit).map(item => ({ ...artifactView(item, getApp().client), selected: selectedIds.includes(item.id) })), jobs: state.jobs.filter(active).slice(0, 10).map(job => jobView(job)), more: all.length > this._limit, count: all.length });
       loadThumbnails(this, 'items', getApp().client);
       return;
@@ -92,7 +94,9 @@ module.exports = section => ({
       this.updateSelection(selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id]);
       return;
     }
-    wx.navigateTo({ url: '/pages/player/index?type=' + (this.data.section === 'films' ? 'artifact' : 'media') + '&id=' + encodeURIComponent(id) });
+    if (!this.data.items.some(item => item.id === id)) return;
+    wx.navigateTo({ url: '/pages/player/index?type=' + (this.data.section === 'films' ? 'artifact' : 'media') + '&id=' + encodeURIComponent(id),
+      fail: () => notify(Error('预览暂时打不开，请稍后重试。')) });
   },
   selectOnHold(event) {
     const id = event.currentTarget.dataset.id;

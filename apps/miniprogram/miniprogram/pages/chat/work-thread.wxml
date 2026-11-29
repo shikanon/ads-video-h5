@@ -1,9 +1,37 @@
-<view wx:if="{{!hasNewer && workPanel}}" class="work-card">
+<view wx:if="{{!hasNewer && workPanel && !guideSubmitting}}" class="work-card">
   <view class="work-card-heading">
-    <text>{{workPanel.type === 'sticker' ? '表情包动画视频' : workPanel.type === 'mv' ? '音乐 MV' : workPanel.type === 'note' ? '制作笔记' : workPanel.type === 'notes' ? '我的笔记' : workPanel.type === 'batch' ? '批量制作' : '批量项目'}}</text>
+    <text>{{workPanel.type === 'story' ? (workPanel.originalStory ? '返修气泡短剧' : '轻喵气泡短剧') : workPanel.type === 'publication' ? '发布准备' : workPanel.type === 'sticker' ? '表情包动画视频' : workPanel.type === 'mv' ? (workPanel.repair ? '重剪音乐 MV' : workPanel.deliveryProfile ? '轻喵 30 秒音乐 MV' : '音乐 MV') : workPanel.type === 'note' ? '制作笔记' : workPanel.type === 'notes' ? '我的笔记' : workPanel.type === 'batch' ? '批量制作' : '批量项目'}}</text>
     <button size="mini" class="small-button" bindtap="closeWorkPanel" disabled="{{workBusy}}">关闭</button>
   </view>
-  <block wx:if="{{workPanel.type === 'sticker'}}">
+  <block wx:if="{{workPanel.type === 'story'}}">
+    <view wx:if="{{workPanel.originalStory}}" class="message-bubble action-guidance">原版的台词和动作已填好。你可以调整台词、动作顺序和停留时间，生成新版后对照预览。原成片会保留。</view>
+    <view wx:else class="message-bubble action-guidance">用轻喵现有的动态表情制作六句横版气泡短剧。每行以「左：」或「右：」开头，第一句交代发生了什么，两人都要有台词。</view>
+    <view wx:if="{{workPanel.feedback}}" class="quiet">{{workPanel.feedback}}</view>
+    <input class="work-field" value="{{workPanel.name}}" bindinput="workField" data-field="name" maxlength="16" placeholder="片名" aria-label="片名" disabled="{{workBusy}}"/>
+    <view class="work-buttons">
+      <input class="work-field" value="{{workPanel.left}}" bindinput="workField" data-field="left" maxlength="6" placeholder="左侧角色" aria-label="左侧角色" disabled="{{workBusy}}"/>
+      <input class="work-field" value="{{workPanel.right}}" bindinput="workField" data-field="right" maxlength="6" placeholder="右侧角色" aria-label="右侧角色" disabled="{{workBusy}}"/>
+    </view>
+    <textarea class="work-field" value="{{workPanel.text}}" bindinput="workField" data-field="text" maxlength="300" auto-height placeholder="每行一句，左：…… 或 右：……" aria-label="六句台词" disabled="{{workBusy}}"/>
+    <text class="quiet">每句停留时间（秒）</text>
+    <input class="work-field" value="{{workPanel.timing}}" bindinput="workField" data-field="timing" maxlength="25" aria-label="每句停留时间" disabled="{{workBusy}}"/>
+    <input class="work-field" value="{{workPanel.actions}}" bindinput="workField" data-field="actions" maxlength="25" placeholder="动作编号（选填，留空使用默认动作）" aria-label="六个动作编号" disabled="{{workBusy}}"/>
+    <button size="mini" class="secondary" bindtap="startWorkStory" loading="{{workBusy}}" disabled="{{workBusy}}">{{workPanel.originalStory ? '导出新版' : '制作六句短剧'}}</button>
+  </block>
+  <block wx:elif="{{workPanel.type === 'publication'}}">
+    <view class="message-bubble action-guidance">文案已准备好。预览并确认发布授权后，可以下载成片，再到目标平台发布。请在平台的作品列表确认发布状态。</view>
+    <view>{{workPanel.draft.title}}</view>
+    <view>{{workPanel.draft.caption}}</view>
+    <view wx:if="{{workPanel.draft.tags}}" class="quiet">{{workPanel.draft.tags}}</view>
+    <view wx:for="{{workPanel.draft.checks}}" wx:key="*this" class="quiet">{{item}}</view>
+    <view class="work-buttons">
+      <button size="mini" class="small-button" bindtap="copyPublication">复制发布文案</button>
+      <button size="mini" class="small-button" bindtap="previewWorkArtifact" data-id="{{workPanel.artifactId}}" disabled="{{workBusy}}">预览</button>
+      <button size="mini" class="secondary" bindtap="saveWorkFile" data-id="{{workPanel.artifactId}}" disabled="{{workBusy}}">下载成片</button>
+      <button wx:if="{{workPanel.hasCover}}" size="mini" class="small-button" bindtap="saveWorkFile" data-kind="cover" data-id="{{workPanel.artifactId}}" disabled="{{workBusy}}">保存封面</button>
+    </view>
+  </block>
+  <block wx:elif="{{workPanel.type === 'sticker'}}">
     <view class="message-bubble action-guidance">{{attached.length ? '请检查你选的是一张角色图。' : '先点「选角色图」，选一张主角清楚的图片。'}}选静态或动态，再点「制作候选画风」。确认积分后，我会先做两款给你比较。</view>
     <input class="work-field" value="{{workPanel.name}}" bindinput="workField" data-field="name" maxlength="16" placeholder="套装名称" aria-label="套装名称" disabled="{{workBusy}}"/>
     <textarea class="work-field" value="{{workPanel.style}}" bindinput="workField" data-field="style" maxlength="240" auto-height placeholder="画风或角色要求" aria-label="画风或角色要求" disabled="{{workBusy}}"/>
@@ -15,16 +43,18 @@
     <button size="mini" class="secondary" bindtap="startWorkSticker" loading="{{workBusy}}" disabled="{{workBusy || uploading}}">制作候选画风</button>
   </block>
   <block wx:elif="{{workPanel.type === 'mv'}}">
-    <view class="message-bubble action-guidance">先在下面选素材文件夹和音源，再调整时长和清晰度。{{folderOptions.length ? '' : '还没有素材文件夹，可以到「资源」里的「素材」点「＋ 文件夹」整理。'}}{{audioOptions.length ? '' : '还没有可用音源，可以点输入框旁的「＋」上传。'}}想先看费用就点「预计积分」，准备好了点「制作 MV」并确认。</view>
-    <picker class="work-field" value="{{workPanel.folderIndex}}" range="{{folderOptions}}" range-key="name" bindchange="workField" data-field="folderIndex" disabled="{{workBusy}}">
+    <view wx:if="{{workPanel.repair}}" class="message-bubble action-guidance">我把原素材、音源和你的修复要求都填好了。我可以换镜头、调整剪辑节奏或转场。你可以先看「预计积分」，再点「制作 MV」确认，原成片会保留。</view>
+    <view wx:elif="{{workPanel.deliveryProfile}}" class="message-bubble action-guidance">选原素材文件夹和可发布的音源。需要用歌曲中段时，先上传剪好的音频片段。校对过的歌词可逐行填写，例如「歌词 0.50-2.50 | 这一句歌词」。未填写就保留纯画面和音乐。成片规格为横版 1080p、30 秒。</view>
+    <view wx:else class="message-bubble action-guidance">先在下面选素材文件夹和音源，再调整时长和清晰度。{{folderOptions.length ? '' : '还没有素材文件夹，可以到「资源」里的「素材」点「＋ 文件夹」整理。'}}{{audioOptions.length ? '' : '还没有可用音源，可以点输入框旁的「＋」上传。'}}想先看费用就点「预计积分」，准备好了点「制作 MV」并确认。</view>
+    <picker class="work-field" value="{{workPanel.folderIndex}}" range="{{folderOptions}}" range-key="name" bindchange="workField" data-field="folderIndex" disabled="{{workBusy || workPanel.repair}}">
       <view>{{folderOptions[workPanel.folderIndex].name || '选择素材文件夹'}} ⌄</view>
     </picker>
-    <picker class="work-field" value="{{workPanel.audioIndex}}" range="{{audioOptions}}" range-key="name" bindchange="workField" data-field="audioIndex" disabled="{{workBusy}}">
+    <picker class="work-field" value="{{workPanel.audioIndex}}" range="{{audioOptions}}" range-key="name" bindchange="workField" data-field="audioIndex" disabled="{{workBusy || workPanel.repair}}">
       <view>{{audioOptions[workPanel.audioIndex].name || '选择音源'}} ⌄</view>
     </picker>
     <view class="work-buttons">
-      <input class="work-field work-duration" type="number" value="{{workPanel.duration}}" bindinput="workField" data-field="duration" aria-label="时长（秒）" disabled="{{workBusy}}"/><text>秒</text>
-      <picker class="work-field" value="{{workPanel.resolutionIndex}}" range="{{resolutions}}" bindchange="workField" data-field="resolutionIndex" disabled="{{workBusy}}"><view>{{resolutions[workPanel.resolutionIndex]}}p ⌄</view></picker>
+      <input class="work-field work-duration" type="number" value="{{workPanel.duration}}" bindinput="workField" data-field="duration" aria-label="时长（秒）" disabled="{{workBusy || workPanel.repair || workPanel.deliveryProfile}}"/><text>秒</text>
+      <picker class="work-field" value="{{workPanel.resolutionIndex}}" range="{{resolutions}}" bindchange="workField" data-field="resolutionIndex" disabled="{{workBusy || workPanel.repair || workPanel.deliveryProfile}}"><view>{{resolutions[workPanel.resolutionIndex]}}p ⌄</view></picker>
     </view>
     <textarea class="work-field" value="{{workPanel.text}}" bindinput="workField" data-field="text" maxlength="12000" auto-height placeholder="剪辑要求（选填）" aria-label="剪辑要求" disabled="{{workBusy}}"/>
     <view wx:if="{{workPanel.quote}}" class="quiet">预计 {{workPanel.quote.points}} 积分 · 可用 {{workPanel.quote.balance}} 积分</view>
@@ -57,14 +87,15 @@
   </block>
 </view>
 
-<view wx:if="{{!hasNewer && stickerProject}}" class="work-card">
+<view wx:if="{{!hasNewer && !workGuide && stickerProject}}" class="work-card">
   <view class="work-card-heading"><text>{{stickerProject.recipe.name}}</text><text class="quiet">{{stickerProject.completedCount}} / {{stickerProject.totalCount}} 个动作</text></view>
-  <view wx:if="{{stickerJob.active}}" class="message-bubble action-guidance">我在制作这一阶段，进度会更新在对话里。等这一阶段结束后再继续。</view>
-  <view wx:elif="{{stickerProject.compatible === false}}" class="message-bubble action-guidance">这套用的是旧模板，我现在无法接着生成。想重新开始，可以发送「@表情包动画视频」。</view>
-  <view wx:elif="{{stickerJob.referenceRejected}}" class="message-bubble action-guidance">当前角色图没能通过检查，我无法用它继续。发送「@表情包动画视频」，换一张主角清楚的图片再试。</view>
-  <view wx:elif="{{stickerJob.retryable}}" class="message-bubble action-guidance">这一步还没做完。点「继续未完成阶段」并确认积分，我会接着做。</view>
-  <view wx:elif="{{stickerCandidates.length === 2 && !stickerProject.styleSelection}}" class="message-bubble action-guidance">两款画风都准备好了。先点图比较，再点喜欢的那张下面「选这版」。画风由你决定，确认后我会用它做样张。</view>
-  <view wx:elif="{{stickerProject.previewHash && !stickerProject.ready}}" class="message-bubble action-guidance">先点下面的动作样张看效果。满意后请点「{{stickerProject.recipe.mode === 'dynamic' ? '确认生成整套及成片' : '确认生成整套'}}」。我会等你确认后再继续。</view>
+  <view wx:if="{{stickerJob.active}}" class="quiet">正在制作</view>
+  <view wx:elif="{{stickerProject.compatible === false}}" class="quiet">旧模板需要重新开始。发送「@表情包动画视频」。</view>
+  <view wx:elif="{{stickerJob.referenceRejected}}" class="quiet">角色图未通过检查。请换一张主角清楚的图片。</view>
+  <view wx:elif="{{stickerJob.retryable}}" class="quiet">本阶段未完成</view>
+  <view wx:elif="{{stickerCandidates.length === 2 && !stickerProject.styleSelection}}" class="deliverable-heading">候选画风</view>
+  <view wx:elif="{{stickerProject.previewHash && !stickerProject.ready}}" class="deliverable-heading">动作样张</view>
+  <view wx:elif="{{stickerProject.ready}}" class="deliverable-heading">表情套装</view>
   <view wx:if="{{stickerCandidates.length && !stickerProject.styleSelection}}" class="work-styles">
     <view wx:for="{{stickerCandidates}}" wx:key="id" class="work-style">
       <button size="mini" class="work-image-button" bindtap="previewWorkImage" data-id="{{item.id}}" data-category="style" disabled="{{workBusy}}">
@@ -74,30 +105,34 @@
     </view>
   </view>
   <block wx:if="{{stickerItems.length}}">
-    <text class="quiet">{{stickerProject.ready ? '表情包' : '动作样张'}} · {{stickerProject.recipe.mode === 'dynamic' ? 'GIF' : 'PNG'}}</text>
-    <view class="quiet">点图预览，想保存时在预览里点「下载」。</view>
+    <text class="quiet">{{stickerProject.recipe.mode === 'dynamic' ? 'GIF 动画' : 'PNG 图片'}}</text>
     <scroll-view scroll-x class="work-artifact-strip">
       <button wx:for="{{stickerItems}}" wx:key="id" size="mini" class="work-image-button" bindtap="previewWorkImage" data-id="{{item.id}}" data-category="item" disabled="{{workBusy}}"><image wx:if="{{item.cover}}" src="{{item.cover}}" mode="aspectFit"/><text>{{item.name}}</text></button>
     </scroll-view>
   </block>
-  <view wx:if="{{!stickerJob.active && !stickerJob.referenceRejected && stickerProject.compatible !== false}}" class="work-buttons">
+  <view wx:if="{{!stickerJob.active && !stickerJob.referenceRejected && stickerProject.compatible !== false && (stickerJob.retryable || stickerProject.previewHash || stickerProject.ready)}}" class="next-actions stage-confirm">
     <button wx:if="{{stickerJob.retryable}}" size="mini" class="secondary" bindtap="workStickerStage" data-action="retry" disabled="{{workBusy}}">继续未完成阶段</button>
-    <button wx:elif="{{stickerProject.previewHash && !stickerProject.ready}}" size="mini" class="secondary" bindtap="workStickerStage" data-action="approve" disabled="{{workBusy}}">{{stickerProject.recipe.mode === 'dynamic' ? '确认生成整套及成片' : '确认生成整套'}}</button>
+    <button wx:elif="{{stickerProject.previewHash && !stickerProject.ready}}" size="mini" class="primary" bindtap="workStickerStage" data-action="approve" disabled="{{workBusy}}">确认样张，生成整套表情</button>
+    <view wx:elif="{{stickerProject.ready}}" class="work-buttons">
+      <button size="mini" class="small-button" bindtap="openStickerProducts" disabled="{{workBusy}}">查看整套表情</button>
+      <button wx:if="{{stickerVideoReady}}" size="mini" class="primary" bindtap="startStickerShareVideo" disabled="{{workBusy || running}}">确认制作分享视频</button>
+    </view>
   </view>
 </view>
 
-<view wx:if="{{!hasNewer && mvItems.length}}" class="work-card">
-  <view class="work-card-heading"><text>MV 中间产物</text></view>
-  <view class="message-bubble action-guidance">这些是制作过程中的文件。点名称可以预览，想保存某一项就点它旁边的「下载」。</view>
-  <view wx:for="{{mvItems}}" wx:key="id" class="work-deliverable">
-    <button size="mini" class="work-list-button" bindtap="previewWorkArtifact" data-id="{{item.id}}" disabled="{{workBusy}}">▷ {{item.name}}</button>
-    <button size="mini" class="small-button" bindtap="saveWorkFile" data-id="{{item.id}}" disabled="{{workBusy}}">下载</button>
+<view wx:if="{{!hasNewer && !workGuide && mvStage && (mvStage.next || mvStage.count)}}" class="work-card mv-stage-summary">
+  <view class="work-card-heading"><text>{{mvStage.next === 'preview' ? '确认分镜' : mvStage.next === 'render' ? '确认样片' : 'MV 制作摘要'}}</text></view>
+  <view wx:if="{{mvStage.next === 'preview' && mvStage.story}}" class="mv-stage-story">{{mvStage.story}}</view>
+  <text wx:if="{{mvStage.next === 'preview'}}" class="quiet">{{mvStage.shotCount}} 个镜头 · {{mvStage.captionCount}} 条字幕</text>
+  <text wx:elif="{{mvStage.count}}" class="quiet">已处理 {{mvStage.count}} 个无声分段。{{mvStage.complete ? '成片已按分镜合成并配上音轨。' : ''}}</text>
+  <view wx:if="{{mvStage.next}}" class="next-actions stage-confirm">
+    <button wx:if="{{mvStage.next === 'render' && mvStage.previewId}}" size="mini" class="small-button" bindtap="previewWorkArtifact" data-id="{{mvStage.previewId}}">预览样片</button>
+    <button size="mini" class="primary" bindtap="confirmMvStage" data-phase="{{mvStage.next}}" disabled="{{workBusy || running}}">{{mvStage.next === 'preview' ? '确认分镜，制作样片' : '确认样片，导出成片'}}</button>
   </view>
 </view>
 
-<view wx:if="{{!hasNewer && workBatch}}" class="work-card">
+<view wx:if="{{!hasNewer && !workGuide && workBatch}}" class="work-card">
   <view class="work-card-heading"><text>{{workBatch.name}}</text><button size="mini" class="small-button" bindtap="closeWorkBatch" disabled="{{workBusy}}">关闭</button></view>
-  <view class="message-bubble action-guidance">有可打开的条目时，点主题可进入对应对话查看进度和成片。{{workBatch.active ? '要中止这批任务，点「停止批量制作」。' : workBatch.done < workBatch.count ? '想接着做，点「继续未完成项目」。' : ''}}</view>
   <text class="quiet">{{workBatch.done}} / {{workBatch.count}} 完成</text>
   <button wx:for="{{workBatch.items}}" wx:key="index" size="mini" class="work-list-button" bindtap="openWorkBatchItem" data-id="{{item.sessionId}}" disabled="{{!item.sessionId || item.unavailable || workBusy}}">{{item.topic}} · {{item.statusLabel}} ›</button>
   <view class="work-buttons">

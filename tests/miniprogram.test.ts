@@ -111,33 +111,41 @@ test('ordinary chat hides job audit chrome but preserves answer sections, long t
   const message:any={id:'m',role:'assistant',jobId:'j',text:'在呢。',parts:[{id:'start',phase:'commentary',text:'收到请求，正在理解制作要求并规划执行步骤。'},{id:'workflow-0',phase:'commentary',text:'整理答复已完成。'}]};
   const state:any={activeSessionId:'s',sessions:[{id:'s',messages:[message]}],jobs:[job],artifacts:[]};
   const view=()=>chatView(state,{previewUrl:()=>''},{m:true},50,0).messages[0];
-  let item=view();assert.equal(item.quiet,true);assert.equal(item.text,'在呢。');assert.equal(item.guidance,'');assert.equal(item.recordCount,0);assert.deepEqual(item.parts,[]);assert.deepEqual(item.job.workflow,[]);
-  message.parts.push({id:'answer-0',phase:'commentary',text:'这是具体解法。\n\n在呢。'});item=view();assert.equal(item.text,'这是具体解法。\n\n在呢。','answer sections remain in the visible reply, exact paragraphs are not repeated');
-  message.text='长回答'.repeat(1000);assert.equal(view().long,true);assert.ok(view().text.endsWith(message.text));
+  let item=view();assert.equal(item.quiet,true);assert.equal(item.text,'在呢。');assert.equal(item.recordCount,0);assert.deepEqual(item.parts,[]);assert.deepEqual(item.job.workflow,[]);
+  message.parts.push({id:'answer-0',phase:'commentary',text:'这是具体解法。\n\n在呢。'});item=view();assert.equal(item.text,'在呢。\n\n这是具体解法。','the summary comes first, followed by the supplementary answer without repeating it');
+  message.text='长回答'.repeat(1000);assert.equal(view().long,true);assert.ok(view().text.startsWith(message.text));
   job.status='failed';job.error='暂时无法回复';item=view();assert.equal(item.job.failed,true);assert.equal(item.job.error,'暂时无法回复');
-  assert.match(item.guidance,/点「重试」/);
-  job.cancelReason='superseded';assert.doesNotMatch(view().guidance,/重试/);delete job.cancelReason;
+  assert.equal(item.retryable,true);
+  job.cancelReason='superseded';assert.equal(view().retryable,false);delete job.cancelReason;
   for(const extra of [{researchMode:'web'},{researchMode:'deep'},{template:{id:'template'}},{stickerGenerationTask:{phase:'samples'}},{interaction:'create'},{workflow:[{tool:'research_question'}]}]){state.jobs[0]={...job,...extra};item=view();assert.equal(item.quiet,false);assert.ok(item.recordCount>0);}
   state.jobs[0]={...job,status:'running'};state.sessions[0].messages=[];item=view();assert.equal(item.quiet,true);assert.equal(item.job.active,true);assert.equal(item.text,'');
 });
 
-test('reply guidance only names available result actions and the currently collapsed details', () => {
+test('reply summaries, deliverable cards and optional processing details stay independent', () => {
+  const summary = '成片已导出。', extra = '这是补充说明。';
   const state = {
     activeSessionId: 's',
-    sessions: [{ id: 's', messages: [{ id: 'm', role: 'assistant', jobId: 'j', artifactIds: ['video'] }] }],
+    sessions: [{ id: 's', messages: [{ id: 'm', role: 'assistant', jobId: 'j', text:summary+'\n\n'+extra, artifactIds: ['video'] }] }],
     jobs: [{ id: 'j', sessionId: 's', status: 'succeeded', mvTask: { projectId: 'mv' }, workflow: [{ tool: 'render' }] }],
-    artifacts: [{ id: 'video', kind: 'video', name: '音乐 MV', url: '/api/artifacts/video', projectUrl: '/api/artifacts/video/project' }],
+    artifacts: [{ id: 'video', jobId:'j', kind: 'video', name: '音乐 MV', url: '/api/artifacts/video', projectUrl: '/api/artifacts/video/project' }],
   };
   const client = { previewUrl: () => '' };
-  const guidance = chatView(state, client, {}, 50, 0).messages[0].guidance;
-  for (const label of ['查看MV复刻项目', '查看制作结果', '下载', '下载工程', '提炼模板', '查看 1 条处理记录']) {
-    assert.ok(guidance.includes('「' + label + '」'), label);
-  }
+  const view = (expanded = {}) => chatView(state, client, expanded, 50, 0).messages[0];
+  const row = view();
+  assert.equal(row.text, summary);
+  assert.deepEqual(row.artifacts.map((artifact: any) => artifact.id), ['video']);
+  assert.ok(row.artifacts[0].hasProject && row.artifacts[0].canDownload);
+  assert.deepEqual(row.projectLinks.map((link: any) => link.kind), ['mv']);
+  assert.deepEqual(row.job.workflow, []);
+  assert.equal(view({'process:m':true}).job.workflow[0].tool, 'render');
+  assert.equal(view({'process:m':true}).text, summary);
+  const expanded = view({'reply:m':true});
+  assert.equal(expanded.text, summary+'\n\n'+extra);
+  assert.deepEqual(expanded.job.workflow, []);
   state.artifacts[0].projectUrl = '';
-  const open = chatView(state, client, { m: true }, 50, 0).messages[0].guidance;
-  assert.doesNotMatch(open, /下载工程|条处理记录/);
+  assert.equal(view().artifacts[0].hasProject, false);
   state.artifacts = [];
-  assert.doesNotMatch(chatView(state, client, {}, 50, 0).messages[0].guidance, /预览作品|下载|提炼模板/);
+  assert.deepEqual(view().artifacts, []);
 });
 
 test('permission completion after release never starts recording, cancel sends nothing, and unmount during start stops the microphone', async () => {
@@ -251,9 +259,19 @@ test('every native WXML page renders with the official component compiler and ha
     for (const match of wxml.matchAll(/(?:bind|catch)(?:\w+|:\w+)="([a-zA-Z]\w*)"/g)) assert.equal(typeof component.instance[match[1]], 'function', pagePath + ': ' + match[1]);
     assert.ok(component.dom); assert.ok(parent.querySelector('wx-view'), pagePath);
     if (pagePath === 'pages/library/index') {
-      assert.equal(component.querySelectorAll('.resource-entry').length, 2);
-      assert.match(wxml, /url="\/pages\/materials\/index"/);
-      assert.match(wxml, /url="\/pages\/films\/index"/);
+      const entries=component.querySelectorAll('.resource-entry');
+      assert.equal(entries.length,3);
+      for (const entry of entries) {
+        entry.dispatchEvent('tap');
+        await simulate.sleep(0);
+        assert.match(entry.dom.textContent,/正在打开/);
+        entry.dispatchEvent('tap');
+        await simulate.sleep(0);
+        component.instance.onHide();
+      }
+      assert.deepEqual(platform.calls.filter((call:any)=>call.kind==='navigateTo').map((call:any)=>call.url),[
+        '/pages/materials/index','/pages/products/index','/pages/films/index',
+      ]);
       assert.ok(!component.querySelector('.media-search'));
     }
     if (listPage) {
@@ -269,17 +287,22 @@ test('every native WXML page renders with the official component compiler and ha
   const stickerCandidates = [{ id: 'soft', name: '柔彩' }, { id: 'round', name: '圆萌' }];
   chat.setData({ stickerProject, stickerCandidates, stickerJob: { active: false } });
   await simulate.sleep(0);
-  assert.match(chat.querySelector('.work-card .action-guidance').dom.textContent, /点喜欢的那张下面「选这版」/);
+  assert.equal(chat.querySelector('.work-card .deliverable-heading').dom.textContent, '候选画风');
+  assert.match(chat.querySelector('.work-card').dom.textContent, /选这版/);
   chat.setData({ stickerProject: { ...stickerProject, styleSelection: 'soft', previewHash: 'sample' } });
   await simulate.sleep(0);
-  assert.match(chat.querySelector('.work-card .action-guidance').dom.textContent, /确认生成整套及成片/);
+  assert.equal(chat.querySelector('.work-card .deliverable-heading').dom.textContent, '动作样张');
+  assert.match(chat.querySelector('.work-card').dom.textContent, /确认样张，生成整套表情/);
   chat.setData({ stickerJob: { active: false, referenceRejected: true } });
   await simulate.sleep(0);
-  assert.match(chat.querySelector('.work-card .action-guidance').dom.textContent, /无法用它继续/);
-  assert.doesNotMatch(chat.querySelector('.work-card').dom.textContent, /确认生成整套/);
+  assert.match(chat.querySelector('.work-card').dom.textContent, /角色图未通过检查/);
+  assert.doesNotMatch(chat.querySelector('.work-card').dom.textContent, /确认样张，生成整套表情/);
   chat.setData({ stickerProject: null, stickerCandidates: [], stickerJob: null });
-  chat.setData({ prompt: '第一行第二行', cursor: 3 }); chat.querySelector('.newline').dispatchEvent('tap'); await simulate.sleep(0);
+  chat.setData({ prompt: '第一行第二行', cursor: 3, typing:true });
+  await simulate.sleep(0);
+  chat.querySelector('.newline').dispatchEvent('tap'); await simulate.sleep(0);
   assert.equal(chat.data.prompt, '第一行\n第二行'); assert.equal(platform.calls.filter((call: any) => call.url?.endsWith('/chat')).length, 0);
+  chat.setData({typing:false,focus:false});
   const declined = chat.instance.requestVoiceConsent(); await simulate.sleep(0);
   assert.match(chat.dom.textContent, /声纹授权协议/);
   chat.querySelector('.voice-consent-cancel').dispatchEvent('tap');
@@ -320,13 +343,33 @@ test('every native WXML page renders with the official component compiler and ha
   const completion = chat.data.workHint.hint;
   assert.ok(chat.querySelector('.work-suggestions'));
   assert.equal(chat.querySelector('.work-suggestions').dom.querySelectorAll('wx-button').length, 3);
+  assert.equal(chat.querySelector('.chat-welcome .welcome-title').dom.textContent,'今天想聊点什么？');
   assert.equal(new Set(chat.data.visibleSuggestions.map((item: any) => item.id)).size, 3);
+  chat.setData({researchAvailable:true});
+  chat.querySelector('.research-trigger').dispatchEvent('tap');
+  await simulate.sleep(0);
+  assert.equal(chat.data.researchMenuOpen,true);
+  const searchOptions=chat.querySelectorAll('.research-choice');
+  assert.deepEqual(searchOptions.map((choice:any)=>choice.dom.textContent.replace('✓','')),['自动判断','联网搜索','深度探索']);
+  searchOptions[2].dispatchEvent('tap');
+  await simulate.sleep(0);
+  assert.equal(chat.instance.requestResearchMode(),'deep');
+  assert.equal(chat.querySelector('.research-menu'),undefined);
+  chat.querySelector('.research-trigger').dispatchEvent('tap');
+  await simulate.sleep(0);
+  chat.querySelectorAll('.research-choice')[0].dispatchEvent('tap');
+  await simulate.sleep(0);
+  assert.equal(chat.instance.requestResearchMode(),'auto');
   assert.equal(chat.querySelector('.composer-textarea'), undefined);
   chat.querySelector('.work-inline-hint').dispatchEvent('tap');
   await simulate.sleep(0);
   assert.equal(chat.data.prompt, completion);
   assert.ok(chat.querySelector('.composer-textarea'));
   assert.equal(chat.querySelector('.work-inline-hint'), undefined);
+  assert.equal(chat.querySelector('.work-suggestions'), undefined);
+  chat.setData({ prompt:'', empty:false });
+  await simulate.sleep(0);
+  assert.equal(chat.querySelector('.work-suggestions'), undefined);
   assert.equal(catalogCalls.length, 0);
   chat.setData({ mode: 'work', prompt: '', sidebarOpen: true });
   await simulate.sleep(0);
@@ -339,7 +382,8 @@ test('every native WXML page renders with the official component compiler and ha
   assert.equal(chat.data.mode, 'work');
   chat.instance.closeWorkTemplates();
   chat.setData({ mode: 'chat', prompt: '@像素游戏 保留我已有的文字', sidebarOpen: true });
-  assert.doesNotMatch(chat.querySelector('.chat-brandbar').dom.textContent, /创作工具/);
+  assert.ok(chat.querySelector('.chat-mode-tabs .sidebar-toggle'));
+  assert.doesNotMatch(chat.querySelector('.chat-mode-tabs').dom.textContent, /创作工具/);
   assert.match(chat.querySelector('.sidebar-menu .sidebar-skills').dom.textContent, /^技能$/);
   chat.querySelector('.sidebar-skills').dispatchEvent('tap');
   await simulate.sleep(0);

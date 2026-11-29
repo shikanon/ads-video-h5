@@ -1,0 +1,31 @@
+<view class="theme-surface theme-{{theme}}">
+  <view class="screen resource-screen products-screen">
+    <view class="resource-heading"><text class="resource-title">产物</text></view>
+    <view class="resource-controls">
+      <input class="input resource-search" value="{{query}}" bindinput="search" maxlength="80" placeholder="搜索产物名称" aria-label="搜索产物名称" />
+      <scroll-view scroll-x enhanced show-scrollbar="{{false}}" class="resource-filter-scroll">
+        <view class="resource-kinds">
+          <button wx:for="{{kinds}}" wx:key="id" class="resource-kind {{kind === item.id ? 'selected' : ''}}" bindtap="selectKind" data-id="{{item.id}}" aria-pressed="{{kind === item.id}}">{{item.name}}</button>
+        </view>
+      </scroll-view>
+    </view>
+    <view wx:if="{{guest}}" class="resource-empty-box products-status"><text>登录后查看你的产物。</text><button class="secondary" size="mini" bindtap="login">微信登录</button></view>
+    <block wx:else>
+      <view class="result-summary"><view><text class="resource-section-title">{{query ? '搜索结果' : '产物列表'}}</text><text class="resource-total">{{count}} 项</text></view></view>
+      <view wx:if="{{loadError}}" class="resource-empty-box products-status"><text>{{loadError}}</text><button size="mini" class="small-button" bindtap="retry">重试</button></view>
+      <view wx:elif="{{!items.length}}" class="resource-empty-box products-status">{{pending || loadingState ? '正在读取产物…' : query || kind !== 'all' ? '没有找到符合条件的产物。' : '制作好的表情包、样张和图片会出现在这里。'}}</view>
+      <view class="product-list">
+        <button wx:for="{{items}}" wx:key="id" class="product-row" bindtap="open" data-id="{{item.id}}" hover-class="product-row-pressed">
+          <image wx:if="{{item.cover}}" class="product-cover" src="{{item.cover}}" mode="aspectFit" lazy-load binderror="coverError" data-id="{{item.id}}" />
+          <view wx:else class="product-cover product-placeholder"><image class="ui-icon" src="{{icons[item.icon]}}" mode="aspectFit" /></view>
+          <view class="product-info">
+            <text class="product-name">{{item.name}}</text>
+            <view class="product-meta"><text class="product-kind">{{item.label}}</text><text wx:if="{{item.duration}}" class="quiet">{{item.duration}}</text></view>
+          </view>
+          <text class="product-arrow" aria-hidden="true">›</text>
+        </button>
+      </view>
+      <button wx:if="{{items.length < count}}" size="mini" class="secondary products-more" bindtap="more">显示更多</button>
+    </block>
+  </view>
+</view>

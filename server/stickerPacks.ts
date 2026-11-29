@@ -36,15 +36,31 @@ export function publicStickerPack(pack: PackManifest, base = ''): StickerPack {
 export function validateStickerTask(value: unknown, pack: PackManifest): StickerTask {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('表情制作参数无效。');
   const v = value as Record<string, unknown>;
-  if (Object.keys(v).some(k => !['packId','title','makeVideo','bgm','sceneIds','captions'].includes(k)) ||
+  if (Object.keys(v).some(k => !['packId','title','makeVideo','bgm','sceneIds','captions','dialogue'].includes(k)) ||
       v.packId !== pack.id || typeof v.title !== 'string' || !v.title.trim() || [...v.title.trim()].length > 16 ||
       /[\x00-\x1f\x7f]/.test(v.title) || typeof v.makeVideo !== 'boolean' || typeof v.bgm !== 'boolean' ||
       !Array.isArray(v.sceneIds) || v.sceneIds.length !== 6 || new Set(v.sceneIds).size !== 6 ||
       v.sceneIds.some(id => typeof id !== 'string' || !pack.items.some(item => item.id === id)) ||
       !Array.isArray(v.captions) || v.captions.length !== 6 || v.captions.some(line => typeof line !== 'string' ||
         !line.trim() || [...line.trim()].length > 18 || /[\x00-\x1f\x7f]/.test(line))) throw new Error('请选择6个不同动作，片名最多16字，每幕短句最多18字。');
-  return { packId: pack.id, title: v.title.trim(), makeVideo: v.makeVideo, bgm: v.bgm,
+  const task: StickerTask = { packId: pack.id, title: v.title.trim(), makeVideo: v.makeVideo, bgm: v.bgm,
     sceneIds: [...v.sceneIds] as string[], captions: (v.captions as string[]).map(line => line.trim()) };
+  if (v.dialogue !== undefined) {
+    const d = v.dialogue as NonNullable<StickerTask['dialogue']>;
+    if (!v.makeVideo || pack.mode === 'static' || !d || typeof d !== 'object' ||
+        Object.keys(d).some(k => !['roles','speakers','beatSeconds'].includes(k)) ||
+        !Array.isArray(d.roles) || d.roles.length !== 2 ||
+        d.roles.some(name => typeof name !== 'string' || !name.trim() || [...name.trim()].length > 6 || /[\x00-\x1f\x7f]/.test(name)) ||
+        d.roles[0].trim() === d.roles[1].trim() ||
+        !Array.isArray(d.speakers) || d.speakers.length !== 6 || d.speakers.some(side => side !== 0 && side !== 1) || new Set(d.speakers).size !== 2 ||
+        !Array.isArray(d.beatSeconds) || d.beatSeconds.length !== 6 ||
+        d.beatSeconds.some(seconds => ![2.5,3,3.5,4,4.5,5].includes(seconds)) ||
+        d.beatSeconds.reduce((total, seconds) => total + seconds, 0) > 30) {
+      throw new Error('气泡短剧需要动态表情、两个不同的角色名和六句台词。每句停留 2.5–5 秒，以 0.5 秒为单位。');
+    }
+    task.dialogue = { roles: [d.roles[0].trim(), d.roles[1].trim()], speakers: [...d.speakers], beatSeconds: [...d.beatSeconds] };
+  }
+  return task;
 }
 export function defaultStickerTask(pack: PackManifest): StickerTask {
   return { packId: pack.id, title: '被你哄好的一天', makeVideo: true, bgm: true,

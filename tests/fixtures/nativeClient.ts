@@ -77,7 +77,7 @@ export async function capturePage(name: string, app: any, platform: any) {
   const helpers = new Map<string, any>();
   const scopedRequire = (id: string): any => {
     if (id === '../../utils/page' || id === './page') return nativePageModule.exports;
-    if (!/infinite-canvas|tool-projects/.test(id) && !['./work-actions', './account-editor', '../library/list'].includes(id)) return nodeRequire(id);
+    if (!/infinite-canvas|tool-projects/.test(id) && !['./work-actions', './guide-actions', './account-editor', '../library/list'].includes(id)) return nodeRequire(id);
     const helper = nodeRequire.resolve(id);
     if (helpers.has(helper)) return helpers.get(helper).exports;
     const mod: any = { exports: {} }; helpers.set(helper, mod);

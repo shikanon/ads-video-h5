@@ -1,2 +1,2 @@
 // Synchronized with apps/miniprogram/package.json by the local build.
-module.exports = "0.3.2";
+module.exports = "0.3.3";

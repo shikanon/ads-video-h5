@@ -1,0 +1,31 @@
+<view wx:if="{{pick}}" class="picker-mask" bindtap="closePick">
+  <view class="picker-sheet attachment-sheet" catchtap="noop">
+    <view class="attachment-heading">
+      <text>选择素材</text>
+      <button size="mini" class="small-button source-import" bindtap="sourceImport">＋ 导入</button>
+    </view>
+    <input class="source-search" value="{{sourceQuery}}" bindinput="sourceSearch" placeholder="搜索素材名称或镜头标签" aria-label="搜索素材名称或镜头标签"/>
+    <view class="source-toolbar">
+      <view class="source-filters">
+        <button wx:for="{{sourceKinds}}" wx:key="id" size="mini" class="small-button {{sourceKind === item.id ? 'source-filter-active' : ''}}" bindtap="sourceFilter" data-id="{{item.id}}">{{item.name}}</button>
+      </view>
+      <picker mode="selector" range="{{sourceFolders}}" range-key="name" value="{{sourceFolderIndex}}" bindchange="sourceFolder" aria-label="按素材文件夹筛选">
+        <view class="source-folder">{{sourceFolders[sourceFolderIndex].name}} ⌄</view>
+      </picker>
+    </view>
+    <scroll-view scroll-y class="source-list" enhanced show-scrollbar="{{false}}">
+      <view wx:if="{{!sources.length}}" class="source-empty">{{sourceQuery || sourceKind !== 'all' || sourceFolderIndex ? '没有找到符合条件的素材。' : '还没有可用素材，可以点「导入」添加。'}}</view>
+      <view wx:for="{{sources}}" wx:key="id" class="source-row {{item.selected ? 'selected' : ''}}">
+        <button class="source-choice" size="mini" bindtap="select" data-id="{{item.id}}" aria-pressed="{{item.selected}}">
+          <image wx:if="{{item.cover}}" class="source-thumb" src="{{item.cover}}" mode="aspectFill" lazy-load binderror="sourceCoverError" data-id="{{item.id}}" />
+          <view wx:else class="source-thumb source-placeholder"><image class="ui-icon" src="{{icons[item.icon]}}" mode="aspectFit"/></view>
+          <view class="source-name"><text>{{item.name}}</text><text class="quiet">{{item.label}}{{item.duration ? ' · ' + item.duration : ''}}</text></view>
+          <text class="source-check" aria-hidden="true">{{item.selected ? '✓' : ''}}</text>
+        </button>
+        <button size="mini" class="small-button source-menu" bindtap="sourceMenu" data-id="{{item.id}}" aria-label="管理 {{item.name}}">···</button>
+      </view>
+      <button wx:if="{{sourceMore}}" size="mini" class="small-button source-more" bindtap="moreSources">显示更多</button>
+    </scroll-view>
+    <view class="source-footer"><text class="quiet">已选 {{attachmentIds.length}} / {{attachmentLimit}}</text><button size="mini" class="primary" bindtap="closePick">完成</button></view>
+  </view>
+</view>
