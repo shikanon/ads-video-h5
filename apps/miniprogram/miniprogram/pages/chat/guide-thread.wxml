@@ -1,0 +1,35 @@
+<block wx:if="{{!hasNewer && workGuide}}">
+  <button wx:if="{{workGuide.step && guideStep}}" size="mini" class="small-button guide-history-toggle" bindtap="toggleGuideHistory" aria-expanded="{{guideHistoryOpen}}">{{guideHistoryOpen ? '收起已确认内容' : '查看已确认的 ' + guideRecap.length + ' 项'}}</button>
+  <view wx:if="{{guideHistoryOpen && guideStep}}" class="guide-recap guide-past">
+    <view wx:for="{{guideRecap}}" wx:key="id"><text class="quiet">{{item.label}}</text><text selectable>{{item.value}}</text></view>
+  </view>
+  <view class="message assistant guide-current">
+    <view class="message-role"><image class="message-avatar assistant-avatar" src="/assets/lightmao-assistant.jpg" mode="aspectFill"/><text>轻喵LightMao</text></view>
+    <view class="message-bubble">
+      <text selectable>{{guidePrompt}}</text>
+      <view wx:if="{{guideNote}}" class="guide-note">{{guideNote}}</view>
+      <view wx:if="{{guideWarning}}" class="guide-warning" role="status">{{guideWarning}}</view>
+      <view wx:if="{{!guideStep}}" class="guide-recap">
+        <view wx:for="{{guideRecap}}" wx:key="id"><text class="quiet">{{item.label}}</text><text selectable>{{item.value}}</text></view>
+      </view>
+    </view>
+    <view wx:if="{{guideOptions.length || guideReplies.length || guideNav || !guideStep}}" class="next-actions guide-actions">
+      <view wx:if="{{guideOptions.length || guideReplies.length}}" class="guide-options">
+        <button size="mini" wx:for="{{guideOptions}}" wx:key="id" class="small-button guide-option" bindtap="guideChoice" data-step="{{guideStep.id}}" data-id="{{item.id}}" disabled="{{sending || workBusy || uploading}}">
+          <text>{{item.name}}</text><text wx:if="{{item.hint}}" class="guide-option-hint">{{item.hint}}</text>
+        </button>
+        <button size="mini" wx:for="{{guideReplies}}" wx:key="id" class="small-button {{item.fill ? 'guide-example' : ''}}" bindtap="guideQuickReply" data-step="{{guideStep.id}}" data-id="{{item.id}}" disabled="{{sending || workBusy || uploading}}">{{item.name}}</button>
+      </view>
+      <view wx:if="{{guideNav || !guideStep}}" class="work-buttons guide-main-actions">
+        <button wx:if="{{guideNav}}" size="mini" class="small-button guide-import" bindtap="guideNavigationTap" data-id="{{guideNav.id}}" disabled="{{sending || workBusy || uploading}}">{{guideOptions.length ? '去' : '打开'}}{{guideNav.name}} ↗</button>
+        <button wx:if="{{!guideStep}}" size="mini" class="primary guide-submit" bindtap="confirmGuide" loading="{{workBusy || sending}}" disabled="{{workBusy || sending || uploading}}">{{guideSubmitLabel}}</button>
+      </view>
+    </view>
+    <view class="work-buttons guide-controls">
+      <button wx:if="{{guideDetail}}" size="mini" class="small-button" bindtap="toggleGuideDetail" aria-expanded="{{guideDetailOpen}}">{{guideDetailOpen ? '收起说明' : guideNav ? '导入说明' : '填写说明'}}</button>
+      <button wx:if="{{workGuide.step}}" size="mini" class="small-button" bindtap="previousGuide" disabled="{{workBusy || sending}}">上一步</button>
+      <button size="mini" class="small-button" bindtap="cancelGuide" disabled="{{workBusy || sending}}">退出模板</button>
+    </view>
+    <view wx:if="{{guideDetailOpen && guideDetail}}" class="guide-details"><text selectable>{{guideDetail}}</text></view>
+  </view>
+</block>

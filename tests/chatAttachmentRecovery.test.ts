@@ -22,3 +22,40 @@ test('real upload, vision reading, text-file context and long role messages are 
  assert.equal((await f.request(other,'/api/media/'+docId)).status,404);assert.equal((await f.request(cookie,'/api/chat',{sessionId:id,message:'x'.repeat(20001),interaction:'chat'})).status,400);
  const bad=new FormData();bad.append('files',new Blob([new Uint8Array(bytes.subarray(0,40))],{type:'image/png'}),'bad.png');assert.equal((await fetch(f.base+'/api/media',{method:'POST',headers:{Cookie:cookie},body:bad})).status,400);
 });
+
+test('text and screenshot help see the current mini program map and only store verified destinations',async t=>{
+ const calls:any[]=[],f=await startCreditServer({chatReply:(body,readingImage)=>{
+   calls.push(body);
+   if(readingImage)return {text:'截图可见「素材」「制作归档」「拉片工作台」。'};
+   const prompt=JSON.stringify(body.messages);
+   return {sections:[],summary:'到资源的素材页，可以打开制作归档。需要现在打开吗？',navigationId:prompt.includes('不相关路径')?'/pages/unknown/index':'production'};
+ }});
+ t.after(()=>f.close());
+ const cookie=await f.login(),state=await(await f.request(cookie,'/api/sessions',{mode:'chat'})).json(),id=state.activeSessionId;
+ const png=new PNG({width:64,height:128});
+ png.data.fill(255);
+ const form=new FormData();
+ form.append('files',new Blob([new Uint8Array(PNG.sync.write(png))],{type:'image/png'}),'materials.png');
+ const upload=await fetch(f.base+'/api/media',{method:'POST',headers:{Cookie:cookie},body:form});
+ assert.equal(upload.status,200);
+ const screenshot=(await upload.json()).uploadedMediaIds[0];
+ const ask=async(message:string,attachmentIds:string[]=[])=>{
+   const response=await f.request(cookie,'/api/chat',{sessionId:id,interaction:'chat',message,attachmentIds});
+   assert.ok(response.ok,await response.clone().text());
+   const job=(await response.json()).jobs.at(-1);
+   let result:any;
+   await waitFor(async()=>{
+     const current=await(await f.request(cookie,'/api/state')).json(), item=current.jobs.find((j:any)=>j.id===job.id);
+     if(item.status==='failed')throw Error(JSON.stringify(item.failure));
+     result=current.sessions.find((session:any)=>session.id===id).messages.find((row:any)=>row.role==='assistant'&&row.jobId===job.id);
+     return item.status==='succeeded';
+   },800);
+   return result;
+ };
+ assert.equal((await ask('制作归档在哪？')).navigationId,'production');
+ assert.match(JSON.stringify(calls.at(-1).messages),/当前版微信小程序位置手册/);
+ assert.match(JSON.stringify(calls.at(-1).messages),/我的创作积分/);
+ assert.equal((await ask('这个截图里的按钮用来做什么？',[screenshot])).navigationId,'production');
+ assert.match(JSON.stringify(calls.at(-1).messages),/imageContent.*截图可见/);
+ assert.equal((await ask('截图旁边能不能打开一个不相关路径？')).navigationId,undefined);
+});

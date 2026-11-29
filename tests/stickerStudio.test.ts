@@ -66,7 +66,7 @@ test('real HTTP, image provider fixture, queue and static delivery require expli
   const quote:any=await(await f.request(cookie,'/api/sticker-projects/'+id+'/quote?phase=batch')).json();assert.equal(quote.imageCount,21);assert.equal(quote.points,2520);assert.equal((await f.request(other,'/api/sticker-projects/'+id+'/quote?phase=batch')).status,404);
   const insufficient=await f.request(cookie,'/api/sticker-projects/'+id+'/approve',{pricingHash:quote.pricingHash,previewHash:view.project.previewHash,makeVideo:false,bgm:false});assert.equal(insufficient.status,402);assert.equal(f.providerState.calls,3);
   assert.equal((await f.request(cookie,'/api/credits/check-in',{date:sampleCredits.wallet.checkInDate})).status,200);
-  const approve={pricingHash:quote.pricingHash,previewHash:view.project.previewHash,makeVideo:process.env.QINGJIAN_STICKER_RENDER_TEST==='1',bgm:true},batch=await f.request(cookie,'/api/sticker-projects/'+id+'/approve',approve);assert.equal(batch.status,202,await batch.clone().text());const batchReceipt:any=await batch.json();
+  const approve={pricingHash:quote.pricingHash,previewHash:view.project.previewHash,makeVideo:false,bgm:false},batch=await f.request(cookie,'/api/sticker-projects/'+id+'/approve',approve);assert.equal(batch.status,202,await batch.clone().text());const batchReceipt:any=await batch.json();
   const finished=await waitJob(batchReceipt.state.stickerJobId),artifact=finished.artifacts.find((a:any)=>a.kind==='sticker-pack');assert.ok(artifact);assert.equal(artifact.sticker.mode,'static');assert.equal(f.providerState.calls,24,'approved samples must be reused');
   const repeated=await f.request(cookie,'/api/sticker-projects/'+id+'/approve',approve);assert.equal(repeated.status,202);assert.equal((await repeated.json() as any).state.stickerJobId,batchReceipt.state.stickerJobId);assert.equal(f.providerState.calls,24);
   const result=await f.request(cookie,artifact.downloadUrl),entries=zipEntries(Buffer.from(await result.arrayBuffer()));assert.equal(entries.size,29);assert.equal([...entries.keys()].filter(k=>k.endsWith('/静态.png')).length,24);assert.equal([...entries.keys()].some(k=>/\.(gif|webp)$/.test(k)),false);
@@ -78,7 +78,22 @@ test('real HTTP, image provider fixture, queue and static delivery require expli
   assert.equal(f.providerState.qualityCalls,24,'every new image is visually inspected; review tokens are included rather than debited to the user');
   assert.equal(f.providerState.identityCalls,1,'one reference appearance record is reused for all actions and included in the quoted price');
   const studio=createStickerStudio(f.directory),manifest=await studio.pack('ordinary',custom.id);assert.match(await verifyStickerAssets(manifest!.pack,manifest!.assetsRoot),/^[a-f0-9]{64}$/);
-  if(approve.makeVideo){const video=finished.artifacts.find((a:any)=>a.kind==='video');assert.ok(video);assert.equal(video.duration,24);assert.equal(video.hasBgm,true);assert.equal(video.sticker.sourceHash,artifact.sticker.sourceHash);assert.equal(video.sticker.packArtifactId,artifact.id);assert.equal((await f.request(other,video.downloadUrl)).status,404);const project=zipEntries(Buffer.from(await(await f.request(cookie,video.projectUrl)).arrayBuffer())),verification=JSON.parse(project.get('verification.json')!.toString());assert.equal(verification.decodedFrames,720);assert.equal(verification.fullDecode,true);assert.equal(JSON.parse(project.get('config.json')!.toString()).packId,custom.id);}
+  assert.equal(finished.artifacts.some((a:any)=>a.kind==='video'),false);
+  if(process.env.QINGJIAN_STICKER_RENDER_TEST==='1'){
+    const request={sessionId,requestId:'phase2_share_video_0001',task:defaultStickerTask(manifest!.pack)};
+    const start=await f.request(cookie,'/api/sticker-packs/'+custom.id+'/jobs',request);
+    assert.equal(start.status,202,await start.clone().text());
+    const {stickerJobId}=await start.json();
+    const videoState=await waitJob(stickerJobId),video=videoState.artifacts.find((a:any)=>a.kind==='video');
+    assert.ok(video);assert.equal(video.duration,24);assert.equal(video.hasBgm,true);assert.equal(video.sticker.sourceHash,artifact.sticker.sourceHash);
+    assert.equal(video.sticker.packArtifactId,artifact.id);
+    assert.deepEqual(videoState.artifacts.filter((a:any)=>a.kind==='sticker-pack').map((a:any)=>a.id),[artifact.id]);
+    assert.equal((await f.request(other,video.downloadUrl)).status,404);
+    const project=zipEntries(Buffer.from(await(await f.request(cookie,video.projectUrl)).arrayBuffer()));
+    const verification=JSON.parse(project.get('verification.json')!.toString());
+    assert.equal(verification.decodedFrames,720);assert.equal(verification.fullDecode,true);
+    assert.equal(JSON.parse(project.get('config.json')!.toString()).packId,custom.id);
+  }
 });
 
 test('dynamic generation produces six distinct drawings, ten-frame exports and refuses changed approval assets',{timeout:180000},async()=>{

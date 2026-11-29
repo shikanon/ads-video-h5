@@ -65,13 +65,25 @@ test('public capabilities use runtime catalog and configuration without claiming
   const response=JSON.parse((result.content[0] as any).text);
   assert.equal(response.notAnExecutionReceipt,true);assert.ok(response.skills.some((s:any)=>s.id==='sticker-studio'));
   assert.doesNotMatch(JSON.stringify(response),/apiKey|D:\\|QQ号|联系人/);
+  const reference=await tool.execute('readonly-reference',{keyword:'参考视频'});
+  const referenceSkills=JSON.parse((reference.content[0] as any).text).skills;
+  assert.deepEqual(referenceSkills.map((skill:any)=>skill.id),['film-analysis','qingjian-mv-recreation']);
+  assert.ok(referenceSkills.every((skill:any)=>skill.status==='needs-configuration'));
+  assert.ok(publicSkillGuide([],{text:true,image:false,audio:false,understanding:true}).some(skill=>skill.id==='film-analysis'&&skill.status==='available'));
   assert.equal(isCapabilityInquiry('轻喵有哪些技能和模板？'),true);
+  assert.equal(isCapabilityInquiry('你会按照别人给的参考视频自动识别有用的剪辑方式吗？'),true);
+  assert.equal(isCapabilityInquiry('帮我分析附件参考视频中的转场'),false);
+  assert.equal(isCapabilityInquiry('电影里常用的剪辑手法是什么？'),false);
   assert.equal(isCapabilityInquiry('查证今天AI机器人最新进展'),false);
 });
 
 test('real chat transport receives the conversation skill and readonly catalog without creating artifacts',async t=>{
   const requests:any[]=[];
-  const f=await startCreditServer({onProviderRequest:async body=>{requests.push(body);}});t.after(f.close);
+  const referenceQuestion='给你一段参考视频，你能看出它怎么剪吗？';
+  const f=await startCreditServer({onProviderRequest:async body=>{requests.push(body);},chatReply:body=>
+    body.messages.some((message:any)=>message.role==='user'&&JSON.stringify(message.content).includes(referenceQuestion))
+      ? {summary:'可以先到拉片工作台看镜头起止、景别和抽帧可见的运镜。要现在打开吗？',sections:[],navigationId:'film-analysis'}
+      : undefined});t.after(f.close);
   const cookie=await f.login();
   const draft:any=await(await f.request(cookie,'/api/sessions',{mode:'chat'})).json();
   const before:any=await(await f.request(cookie,'/api/state')).json();
@@ -89,8 +101,26 @@ test('real chat transport receives the conversation skill and readonly catalog w
   const call=requests.find(r=>r.tools?.some((tool:any)=>tool.function?.name==='list_skills'));
   assert.ok(call,'real reply agent exposes readonly directory');
   const system=call.messages.filter((m:any)=>m.role==='system').map((m:any)=>m.content).join('\n');
-  for(const phrase of ['先接住用户刚说的具体内容','不继续机械互夸','不声称能读取QQ','daily-ai-frontier','sticker-studio'])assert.ok(system.includes(phrase),phrase);
+  for(const phrase of ['先接住用户刚说的具体内容','不继续机械互夸','不声称能读取QQ','daily-ai-frontier','sticker-studio','按钮原名','需要用户在相应界面亲自操作','「选角色图」和「制作候选画风」'])assert.ok(system.includes(phrase),phrase);
   assert.equal(requests.length,1,'own capabilities require no external research or generation');
+  const referenceReply:any=await(await f.request(cookie,'/api/chat',{
+    sessionId:draft.activeSessionId,message:referenceQuestion,interaction:'chat',researchMode:'web',
+  })).json();
+  const referenceId=referenceReply.jobs.at(-1).id;
+  await waitFor(async()=>{
+    const state:any=await(await f.request(cookie,'/api/state')).json();
+    const job=state.jobs.find((row:any)=>row.id===referenceId);
+    if(job?.status==='failed')throw Error(job.error);
+    if(job?.status!=='succeeded')return false;
+    const message=state.sessions.find((row:any)=>row.id===draft.activeSessionId).messages.find((row:any)=>row.role==='assistant'&&row.jobId===referenceId);
+    assert.equal(message.navigationId,'film-analysis');
+    assert.equal(state.artifacts.length,before.artifacts.length);
+    return true;
+  });
+  const referenceSystem=requests[1].messages.filter((message:any)=>message.role==='system').map((message:any)=>message.content).join('\n');
+  assert.match(referenceSystem,/开始拉片分析/);
+  assert.match(referenceSystem,/短叠化/);
+  assert.equal(requests.length,2,'reference-video capability questions still use just the conversation model');
   const style=await readFile(new URL('../skills/lightmao-conversation/SKILL.md',import.meta.url),'utf8');
   assert.match(style,/被问身份时坦诚是AI/);
 });

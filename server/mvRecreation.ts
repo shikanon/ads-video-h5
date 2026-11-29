@@ -4,7 +4,8 @@ import {mkdir,readFile,writeFile,stat,statfs} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {MediaItem} from '../shared/types';
-import type {MvPlan,MvRecreation} from '../shared/mvRecreation';
+import type {MvCaption,MvPlan,MvRecreation} from '../shared/mvRecreation';
+import {confirmedLyricLines} from './mvTemplate';
 import {runFFmpeg,probeVideo,probeAudio} from './core';
 import {jobFetch,throwIfJobCancelled} from './jobExecution';
 import {loadEditingSkill} from './skills';
@@ -79,7 +80,7 @@ async function modelJson(config:ModelConfig,system:string,content:any[],maxToken
  const response=await jobFetch(config.baseUrl.replace(/\/$/,'')+'/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+config.apiKey,'Content-Type':'application/json'},signal:AbortSignal.timeout(180000),body:JSON.stringify({model:config.modelId,thinking:{type:'disabled'},response_format:{type:'json_object'},max_tokens:maxTokens,messages:[{role:'system',content:system},{role:'user',content}]})});
  if(!response.ok){await response.body?.cancel();throw Error('MV模型服务 HTTP '+response.status);}const body=await response.json();return JSON.parse(body.choices?.[0]?.message?.content||'');
 }
-export async function planMv(o:{project:MvRecreation;media:MediaItem[];file:(id:string)=>Promise<string>;directory:string;vision:ModelConfig;text:ModelConfig;save:()=>Promise<void>;progress:(s:string)=>Promise<void>}){
+export async function planMv(o:{project:MvRecreation;revisionPlan?:MvPlan;media:MediaItem[];file:(id:string)=>Promise<string>;directory:string;vision:ModelConfig;text:ModelConfig;save:()=>Promise<void>;progress:(s:string)=>Promise<void>}){
  if(o.project.plan?.referenceEdit)throw Error('此项目已有原工程参数。请直接编辑原分镜并制作样片；重新自由编排会改变原片剪辑。');
  const p=o.project;await mkdir(o.directory,{recursive:true});p.evidence||={};
  for(const id of [p.referenceId,...p.sourceIds].filter(Boolean)){
@@ -92,19 +93,23 @@ export async function planMv(o:{project:MvRecreation;media:MediaItem[];file:(id:
  }
  const song=await o.file(p.audioId),songHash=await fileDigest(song);if(await probeAudio(song)<p.duration-.1)throw Error('实际配乐时长不足，不能通过循环或变速填满。');p.evidence[p.audioId]||={sha256:songHash,description:'音频存在；未据此证明歌词和节拍已识别。'};if(p.evidence[p.audioId].sha256!==songHash)throw Error('配乐已变化，请重新建立复刻项目。');
  const aliases=new Map(p.sourceIds.map((id,index)=>['S'+String(index+1).padStart(3,'0'),id]));
- if(p.editSkill)await recognizeMvLyrics({project:p,file:song,directory:o.directory,config:o.vision,save:o.save,progress:o.progress});
+ const deliveryLyrics=p.deliveryProfile?confirmedLyricLines(p.instructions,p.duration):undefined;
+ if(p.editSkill&&!p.deliveryProfile&&!p.lyricDraft)await recognizeMvLyrics({project:p,file:song,directory:o.directory,config:o.vision,save:o.save,progress:o.progress});
  const skill=await loadEditingSkill(p.editSkill||'qingjian-mv-recreation');const sources=[...aliases].map(([alias,id])=>{const m=o.media.find(m=>m.id===id)!;return {id:alias,kind:m.kind,duration:m.duration,observations:p.evidence![id].description};});let feedback='';
  if(p.plan){const previous=structuredClone(p.plan);for(const shot of previous.shots)shot.sourceId=[...aliases].find(([,id])=>id===shot.sourceId)?.[0]||shot.sourceId;let issue='检查时间码和用户要求，保留可复用镜头。';try{validateMvPlan(p.plan,p,o.media);}catch(e){issue=(e as Error).message;}feedback='已有分镜需按实际数据修订，不要把重叠区间声称为不同区间。诊断：'+issue+'。已有方案：'+JSON.stringify(previous);}
+ const productionNotes=p.deliveryProfile?'轻喵30秒音乐MV：先用清楚的镜头建立主题，再推进原素材里的关系或动作，结尾呼应。转场服务叙事，避免无意义摇晃、闪白和遮脸。没有已校对时间码的歌词时，不烧录歌词。':'';
+ const visibleEdit=(plan:MvPlan)=>JSON.stringify({shots:plan.shots.map(({sourceId,start,duration,transition})=>[sourceId,start,duration,transition]),captions:plan.captions});
+ const revision=o.revisionPlan&&{...o.revisionPlan,shots:o.revisionPlan.shots.map(shot=>({...shot,sourceId:aliases.get(shot.sourceId)||shot.sourceId}))};
  for(let attempt=0;attempt<3;attempt++){
   await o.progress('编排MV分镜 '+(attempt+1)+'/3'+(feedback?' · 修正参数校验问题':''));
-  const candidate=await modelJson(o.text,skill+'\n你是轻喵原素材音乐MV导演。只能剪辑已分析的原素材，严禁生成角色或把参考成片作为视觉素材复制。按用户叙事和参考片的观察规划有逻辑的完整MV，视频优先，景别交替，避免静态轮播。不能从稀疏帧断言某时刻动作，明确待检查。配乐全长连续、不变速、不循环、不混入原片声音。返回JSON {story,shots:[{sourceId,start,duration,chapter,reason,transition:"cut"|"fade"}],captions:[{start,end,text}],limitations:[string]}。每镜0.2–30秒，duration使用0.1秒的倍数以对齐30fps。sourceId必须逐字复制sources中的id，不能用文件名、序号或缩写。视频不能超出素材长度，图片start=0。总时长为每镜duration之和减去每个非首镜fade的0.2秒，必须精确等于目标时长。字幕只可使用用户明确提供的原文或参考片实际可见的文案，未验证歌词时captions为空并写明限制。不要编造BPM。'+feedback,[{type:'text',text:JSON.stringify({duration:p.duration,instructions:p.instructions,reference:p.referenceId?p.evidence[p.referenceId].description:undefined,lyricDraft:p.editSkill?p.lyricDraft:undefined,sources})}],16000);
+  const candidate=await modelJson(o.text,skill+'\n你是轻喵原素材音乐MV导演。只能剪辑已分析的原素材，严禁生成角色或把参考成片作为视觉素材复制。按用户叙事和参考片的观察规划有逻辑的完整MV，视频优先，景别交替，避免静态轮播。不能从稀疏帧断言某时刻动作，明确待检查。配乐全长连续、不变速、不循环、不混入原片声音。返回JSON {story,shots:[{sourceId,start,duration,chapter,reason,transition:"cut"|"fade"}],captions:[{start,end,text}],limitations:[string]}。每镜0.2–30秒，duration使用0.1秒的倍数以对齐30fps。sourceId必须逐字复制sources中的id，不能用文件名、序号或缩写。视频不能超出素材长度，图片start=0。总时长为每镜duration之和减去每个非首镜fade的0.2秒，必须精确等于目标时长。字幕只可使用用户明确提供的原文或参考片实际可见的文案，未验证歌词时captions为空并写明限制。不要编造BPM。'+productionNotes+(revision?'返修时根据最新反馈修改原分镜受影响的部分，尽量保留其余段落。渲染器支持换镜头、调整起止、硬切和短淡入。描述做不到的部分，不承诺逐帧防抖或修改已经烘焙的角色。':'')+feedback,[{type:'text',text:JSON.stringify({duration:p.duration,instructions:p.instructions,reference:p.referenceId?p.evidence[p.referenceId].description:undefined,lyricDraft:p.editSkill&&!p.deliveryProfile?p.lyricDraft:undefined,revision,sources})}],16000);
   await writeFile(path.join(o.directory,'plan-candidate-'+attempt+'.json'),JSON.stringify(candidate,null,2),{mode:0o600});
   // Only exact, server-issued aliases resolve to account-owned media IDs.
   // The model never needs to reproduce long UUIDs by hand.
-  if(p.editSkill){candidate.captions=Array.isArray(candidate.captions)?candidate.captions.filter((c:any)=>c.kind!=='lyric'&&p.instructions.includes(c.text)):[];candidate.captions.push(...(p.lyricDraft?.captions||[]));candidate.subtitleStyle='cinematic';candidate.limitations=Array.isArray(candidate.limitations)?[...candidate.limitations,...(p.lyricDraft?.warnings||[])]:p.lyricDraft?.warnings||[];}
+  if(p.editSkill){candidate.captions=Array.isArray(candidate.captions)?candidate.captions.filter((c:any)=>c.kind!=='lyric'&&p.instructions.includes(c.text)):[];candidate.captions.push(...(deliveryLyrics??p.lyricDraft?.captions??[]));candidate.captions.sort((a:MvCaption,b:MvCaption)=>a.start-b.start);candidate.subtitleStyle='cinematic';const warnings=deliveryLyrics?(deliveryLyrics.length?[]:['没有收到校对过的歌词和时间码，本版未烧录歌词。']):p.lyricDraft?.warnings||[];candidate.limitations=Array.isArray(candidate.limitations)?[...candidate.limitations,...warnings]:warnings;}
   if(Array.isArray(candidate?.shots))for(const shot of candidate.shots)if(shot&&aliases.has(shot.sourceId))shot.sourceId=aliases.get(shot.sourceId);
   if(Array.isArray(candidate?.limitations))candidate.limitations=candidate.limitations.map((t:any)=>typeof t==='string'?t.replace(/\bS\d{3}\b/g,(alias:string)=>{const id=aliases.get(alias);return o.media.find(m=>m.id===id)?.name||alias;}):t);
-  try{p.plan=fitMvTiming(candidate,p,o.media);p.planHash=mvPlanHash(p.plan);p.approvedHash=undefined;p.artifactId=undefined;p.previewArtifactId=undefined;p.nodeArtifacts={};p.updatedAt=new Date().toISOString();await o.save();return p;}catch(e){if(attempt===2)throw e;feedback='上次程序校验失败：'+(e as Error).message+'。重新提交完整分镜，修正净时长，不丢失叙事。';}
+  try{const plan=fitMvTiming(candidate,p,o.media);if(o.revisionPlan&&visibleEdit(plan)===visibleEdit(o.revisionPlan))throw Error('用现有素材未得到有变化的修订分镜。请标出问题出现的时间，或补充可以替换的镜头。');p.plan=plan;p.planHash=mvPlanHash(plan);p.approvedHash=undefined;p.artifactId=undefined;p.previewArtifactId=undefined;p.nodeArtifacts={};p.updatedAt=new Date().toISOString();await o.save();return p;}catch(e){if(attempt===2)throw e;feedback='上次程序校验失败：'+(e as Error).message+'。重新提交完整分镜，修正净时长，不丢失叙事。';}
  }
  throw Error('未能生成有效分镜。');
 }
@@ -139,9 +144,20 @@ export async function renderMv(o:{project:MvRecreation;media:MediaItem[];file:(i
  if(plan.captions.length){subtitles=path.join(dir,'captions.ass');await writeFile(subtitles,createMvAss(plan,w,h,total));}
  const filterPath=(v:string)=>v.replace(/\\/g,'/').replace(/:/g,'\\:').replace(/'/g,"'\\''"),fonts=fileURLToPath(new URL('../assets/fonts/mashanzheng/',import.meta.url));
  const filters:string[]=[];
+ // Allow two terminal frames for timestamp rounding at a clip boundary.
+ if(p.deliveryProfile)filters.push('fps=30','tpad=stop_mode=clone:stop=2');
  // Subtitle styling must never resize an already composed picture.
  if(subtitles)filters.push(`ass=filename='${filterPath(path.basename(subtitles))}':fontsdir='${filterPath(fonts)}'`);
  await requireMvSpace(dir,(await stat(merged)).size*1.2);await o.progress('合成连续配乐与字幕并检查实际成片');await runFFmpeg(['-v','error','-y','-i',merged,'-i',audio,'-map','0:v:0','-map','1:a:0','-t',String(total),...(filters.length?['-vf',filters.join(','),'-c:v','libx264','-threads','2','-preset','veryfast','-crf','20']:['-c:v','copy']),'-c:a','aac','-b:a','192k','-movflags','+faststart',output],600000,12000,dir);
- const checked=await probeVideo(output);if(!checked.hasAudio||Math.abs(checked.duration-total)>.12)throw Error('MV时长或音轨检查未通过。');await runFFmpeg(['-v','error','-i',output,'-f','null','-'],600000);
- const receipt={version:1,planHash:p.planHash,preview:o.preview,duration:checked.duration,width:w,height:h,sha256:await fileDigest(output),sourceHashes:Object.fromEntries([...used].map(id=>[id,p.evidence![id].sha256])),subtitleStyle:plan.subtitleStyle||'standard',storyCaptions:plan.captions.filter(c=>c.kind!=='lyric').length,lyricCaptions:plan.captions.filter(c=>c.kind==='lyric').length,lyricTiming:plan.captions.some(c=>c.kind==='lyric')?'model-estimated-or-user-edited':undefined,technicalPassed:true,userAccepted:false,limitations:plan.limitations};await writeFile(path.join(dir,'receipt-'+p.planHash+'.json'),JSON.stringify(receipt,null,2));return {file:output,receipt};
+ const checked=await probeVideo(output);
+ if(!checked.hasAudio||Math.abs(checked.duration-total)>.12)throw Error('MV时长或音轨检查未通过。');
+ let decodedFrames:number|undefined;
+ if(p.deliveryProfile){
+  const decoded=await runFFmpeg(['-hide_banner','-nostats','-stats_period','10','-progress','pipe:2','-xerror','-i',output,'-f','null','-'],600000,24000);
+  const picture=decoded.split(/\r?\n/).find(line=>line.includes('Video: h264'));
+  const sound=decoded.split(/\r?\n/).find(line=>line.includes('Audio: aac'));
+  decodedFrames=Number([...decoded.matchAll(/^frame=\s*(\d+)/gm)].at(-1)?.[1]);
+  if(!picture?.includes(w+'x'+h)||!picture.includes('30 fps')||!sound||decodedFrames!==total*30)throw Error('音乐MV成片规格校验未通过，预期 '+w+'×'+h+'、30 fps、'+total*30+' 帧，实际解码 '+decodedFrames+' 帧。');
+ }else await runFFmpeg(['-v','error','-xerror','-i',output,'-f','null','-'],600000);
+ const receipt={version:1,planHash:p.planHash,preview:o.preview,duration:checked.duration,width:w,height:h,decodedFrames,sha256:await fileDigest(output),sourceHashes:Object.fromEntries([...used].map(id=>[id,p.evidence![id].sha256])),subtitleStyle:plan.subtitleStyle||'standard',storyCaptions:plan.captions.filter(c=>c.kind!=='lyric').length,lyricCaptions:plan.captions.filter(c=>c.kind==='lyric').length,lyricTiming:plan.captions.some(c=>c.kind==='lyric')?(p.deliveryProfile?'confirmed-line-timestamps':'model-estimated-or-user-edited'):undefined,technicalPassed:true,userAccepted:false,limitations:plan.limitations};await writeFile(path.join(dir,'receipt-'+p.planHash+'.json'),JSON.stringify(receipt,null,2));return {file:output,receipt};
 }

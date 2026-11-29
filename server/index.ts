@@ -1,4 +1,5 @@
 import {resolveResearchMode} from './questionResearch';
+import appGuide from '../apps/miniprogram/miniprogram/utils/app-guide.js';
 import { mountLifecycleRoutes,detachArtifact,canvasPoint } from './lifecycleRoutes';
 import {mountToolBatchRoutes,batchViews} from './toolBatchRoutes';
 import {toolPrompt} from './toolPrompts';
@@ -109,6 +110,7 @@ import { defoldEnvironment } from './defoldRuntime';
 import {pixelfxLibrary,findPixelEffects} from './pixelfx';
 import { mountTemplateTestRoutes } from './templateTestRoutes';
 import { wantsConversation } from './intents';
+import { isReferenceVideoInquiry } from './assistantSkills';
 import { mountStickerRoutes, mountStickerSamples } from './stickerRoutes';
 import { defaultStickerTask, loadStickerPack } from './stickerPacks';
 import { runStickerWorkflow } from './stickerWorkflow';
@@ -210,7 +212,7 @@ async function profileOf(user: PublicUser) {
 const shortName = (name: string) => path.basename(name).replace(/[\u0000-\u001f/\\]/g, '').slice(0, 120) || '素材';
 const extFor = (mime: string) => mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : mime === 'image/png' ? 'png' : mime === 'audio/mpeg' ? 'mp3' : mime === 'audio/wav' || mime === 'audio/x-wav' ? 'wav' : mime === 'audio/ogg' ? 'ogg' : 'bin';
 
-async function publicState(user:PublicUser):Promise<AppState>{const snapshot=await basePublicState(user);return{...snapshot,toolCanvases:accountCanvases(await profileOf(user),snapshot.sessions),artifacts:snapshot.artifacts.map(a=>({...a,...(a.kind==='video'&&!a.coverUrl?{coverUrl:publicUrl('/api/artifacts/'+a.id+'/thumbnail')}:{}),productionOnly:(state.mvRecreations||[]).some(p=>p.ownerId===user.id&&Object.values(p.nodeArtifacts||{}).includes(a.id))})),mediaFolders:(state.mediaFolders||[]).filter(f=>f.ownerId===user.id),media:snapshot.media.map(m=>m.kind==='video'?{...m,thumbnailUrl:publicUrl('/api/media/'+m.id+'/thumbnail')}:m),features:{...snapshot.features!,notifications:notifications.ready,filmAnalysis:true},notifications:notifications.list(user.id)};}
+async function publicState(user:PublicUser):Promise<AppState>{const snapshot=await basePublicState(user);return{...snapshot,toolCanvases:accountCanvases(await profileOf(user),snapshot.sessions),artifacts:snapshot.artifacts.map(a=>({...a,...(a.kind==='video'&&!a.coverUrl?{coverUrl:publicUrl('/api/artifacts/'+a.id+'/thumbnail')}:{}),productionOnly:Boolean(a.productionOnly)||(state.mvRecreations||[]).some(p=>p.ownerId===user.id&&Object.values(p.nodeArtifacts||{}).includes(a.id))})),mediaFolders:(state.mediaFolders||[]).filter(f=>f.ownerId===user.id),media:snapshot.media.map(m=>m.kind==='video'?{...m,thumbnailUrl:publicUrl('/api/media/'+m.id+'/thumbnail')}:m),features:{...snapshot.features!,notifications:notifications.ready,filmAnalysis:true},notifications:notifications.list(user.id)};}
 let stickerPublicHash:Promise<string>|undefined;
 async function basePublicState(user: PublicUser): Promise<AppState> {
   const stickerEntry=videoTemplates.find(t=>t.workflow==='sticker-pack');
@@ -224,7 +226,7 @@ async function basePublicState(user: PublicUser): Promise<AppState> {
 function addReply(session: Session, job: Job, text: string, artifactId?: string) {
   return updateReply(session, job, text, 'final', 'final', artifactId);
 }
-async function addArtifact(session: Session, job: Job, kind: Exclude<Artifact['kind'],'game'|'sticker-pack'>, name: string, bytes: Buffer|string, mimeType: string, text?: string, duration?: number): Promise<Artifact> {
+async function addArtifact(session: Session, job: Job, kind: Exclude<Artifact['kind'],'game'|'sticker-pack'>, name: string, bytes: Buffer|string, mimeType: string, text?: string, duration?: number, visibility?: 'render-part'|'review-preview'): Promise<Artifact> {
   throwIfJobCancelled();
   const id = randomUUID();
   const filename = `${id}.${kind==='video'?'mp4':extFor(mimeType)}`;
@@ -247,9 +249,11 @@ async function addArtifact(session: Session, job: Job, kind: Exclude<Artifact['k
   const version = state.artifacts.filter((item) => item.sessionId === session.id && item.kind === kind).length + 1;
   const artifact: Artifact = { id, ownerId: session.ownerId, sessionId: session.id, messageId: job.messageId, kind, name, url: `/api/artifacts/${id}`, downloadUrl: `/api/download/${id}`, createdAt: now(), version, ...(text ? { text } : {}), ...(duration ? { duration } : {}) };
   artifact.sizeBytes=typeof bytes==='string'?(await stat(bytes)).size:bytes.length;
+  if(visibility==='render-part')artifact.productionOnly=true;
+  if(visibility==='review-preview')artifact.reviewPreview=true;
   state.artifacts.push(artifact); state.artifactFiles[id] = filename;
   artifact.mediaId = mediaId;
-  state.media.push({ id: mediaId, ownerId: session.ownerId, name, mimeType, kind, sizeBytes:artifact.sizeBytes,...(duration ? { duration } : {}), url: `/api/media/${mediaId}`, createdAt: now(), origin: 'generated' });
+  state.media.push({ id: mediaId, ownerId: session.ownerId, name, mimeType, kind, sizeBytes:artifact.sizeBytes,...(duration ? { duration } : {}), url: `/api/media/${mediaId}`, createdAt: now(), origin: 'generated', ...(visibility?{libraryCollection:'production'}:{}) });
   return artifact;
 }
 async function performJob(job: Job): Promise<void> {
@@ -308,18 +312,38 @@ async function performJob(job: Job): Promise<void> {
   const basicProgress = workflowProgress;
   if(job.mvTask){
     const task=job.mvTask,p=(state.mvRecreations||[]).find(p=>p.ownerId===job.ownerId&&p.id===task.projectId);if(!p)throw Error('MV复刻项目不存在。');
+    const revisionSource=p.revisionOf?(state.mvRecreations||[]).find(row=>row.ownerId===p.ownerId&&row.sessionId===p.sessionId&&row.id===p.revisionOf):undefined;
     if(!['plan','produce'].includes(task.phase)&&task.planHash!==p.planHash)throw Error('本次任务的分镜已经改变，请从当前分镜重新提交。');
     await currentTaskExecution()?.observeDependency('mv-project',{referenceId:p.referenceId,audioId:p.audioId,sourceIds:p.sourceIds,instructions:p.instructions,duration:p.duration,...(task.phase!=='plan'?{planHash:p.planHash}:{})});
     const directory=path.join(dataDir,'mv-recreations',p.id),file=async(id:string)=>{if(!state.media.some(m=>m.id===id&&m.ownerId===job.ownerId))throw Error('原素材已删除或无权使用。');const target=path.join(mediaDir,id);await oss?.ensure(job.ownerId!,'media',id,target);return target;},progress=async(s:string)=>{throwIfJobCancelled();job.stage=s;updateReply(session,job,s,'commentary','mv-progress');await saveState();};
+    if(task.phase==='produce'&&!p.editSkill)throw Error('请从视频模板选择剪辑方式。');
+    if(task.phase==='plan'||(task.phase==='produce'&&!p.plan)){
+       const revisionPlan=revisionSource?.plan;
+       if(p.revisionOf&&!revisionPlan)throw Error('原素材 MV 的分镜已不可用，无法继续返修。');
+       const vision=await getModelConfig('understanding'),text=await getModelConfig('text',job.textModel?.id||session.modelId);
+       if(!vision||!text)throw Error('请先配置画面与音频理解模型、文本模型。');
+       await planMv({project:p,revisionPlan,media,file,directory,vision,text,save:saveState,progress});
+    }
     if(task.phase==='produce'){
-     if(!p.editSkill)throw Error('请从视频模板选择剪辑方式。');
-     if(!p.plan){const vision=await getModelConfig('understanding'),text=await getModelConfig('text',job.textModel?.id||session.modelId);if(!vision||!text)throw Error('请先配置画面与音频理解模型、文本模型。');await planMv({project:p,media,file,directory,vision,text,save:saveState,progress});}
      if(!p.planHash)throw Error('MV分镜尚未保存。');p.approvedHash=p.planHash;task.planHash=p.planHash;await saveState();
     }
-    if(task.phase==='plan'){const vision=await getModelConfig('understanding'),text=await getModelConfig('text',job.textModel?.id||session.modelId);if(!vision||!text)throw Error('请先配置画面理解模型与文本模型。');await planMv({project:p,media,file,directory,vision,text,save:saveState,progress});addReply(session,job,'已保存原素材MV分镜，请打开复刻项目核对镜头、字幕和限制，确认后制作20秒样片；样片通过后可渲染整片。');}
+    if(task.phase==='plan'){addReply(session,job,'分镜已准备好。请确认后制作样片。');}
     else if(task.phase==='lyrics'){const config=await getModelConfig('understanding');if(!config)throw Error('请先配置音频理解模型。');await recognizeMvLyrics({project:p,file:await file(p.audioId),directory,config,save:saveState,progress});addReply(session,job,'已保存歌词识别草稿。请打开MV项目试听、校对歌词和时间后采用；尚未替换已确认分镜或宣称歌词正确。');}
     else{const existing=task.phase==='preview'?p.previewArtifactId:p.artifactId;if(existing&&state.artifacts.some(a=>a.id===existing&&a.ownerId===job.ownerId)){job.artifactId=existing;addReply(session,job,'已复用本版分镜的成片。',existing);return;}
-      const result=await renderMv({project:p,media,file,directory,preview:task.phase==='preview',progress,onNode:async(index,file,duration)=>{p.nodeArtifacts||={};const key=String(index),old=p.nodeArtifacts[key];if(old&&state.artifacts.some(a=>a.id===old&&a.ownerId===job.ownerId))return;throwIfJobCancelled();currentTaskExecution()?.guard();const a=await addArtifact(session,job,'video',p.name+' · 节点'+(index+1)+'（无声）',p.plan?.referenceEdit?file:await readFile(file),'video/mp4',undefined,duration);p.nodeArtifacts[key]=a.id;await saveState();}});throwIfJobCancelled();currentTaskExecution()?.guard();const artifact=await addArtifact(session,job,'video',p.name+(task.phase==='preview'?' · 20秒样片':p.editSkill?' · 成片':' · 复刻成片'),p.plan?.referenceEdit?result.file:await readFile(result.file),'video/mp4',undefined,result.receipt.duration);job.artifactId=artifact.id;if(task.phase==='preview')p.previewArtifactId=artifact.id;else p.artifactId=artifact.id;p.updatedAt=now();await saveState();addReply(session,job,'原素材MV已实际渲染，时长、音轨和全片解码检查通过。视觉与节奏仍需你验收；没有生成新角色。',artifact.id);
+      const result=await renderMv({project:p,media,file,directory,preview:task.phase==='preview',progress,onNode:async(index,file,duration)=>{p.nodeArtifacts||={};const key=String(index),old=p.nodeArtifacts[key];if(old&&state.artifacts.some(a=>a.id===old&&a.ownerId===job.ownerId))return;throwIfJobCancelled();currentTaskExecution()?.guard();const a=await addArtifact(session,job,'video',p.name+' · 节点'+(index+1)+'（无声）',p.plan?.referenceEdit?file:await readFile(file),'video/mp4',undefined,duration,'render-part');p.nodeArtifacts[key]=a.id;await saveState();}});throwIfJobCancelled();currentTaskExecution()?.guard();const artifact=await addArtifact(session,job,'video',p.name+(task.phase==='preview'?' · 20秒样片':p.editSkill?' · 成片':' · 复刻成片'),p.plan?.referenceEdit?result.file:await readFile(result.file),'video/mp4',undefined,result.receipt.duration,task.phase==='preview'?'review-preview':undefined);job.artifactId=artifact.id;if(task.phase==='preview')p.previewArtifactId=artifact.id;else p.artifactId=artifact.id;p.updatedAt=now();
+      await saveState();
+      let change='';
+      if(revisionSource?.plan&&p.plan){
+        const shotKey=(shot:typeof p.plan.shots[number]|undefined)=>shot&&[shot.sourceId,shot.start,shot.duration,shot.transition].join('|');
+        const changed=p.plan.shots.filter((shot,i)=>shotKey(shot)!==shotKey(revisionSource.plan!.shots[i])).length;
+        if(changed||p.plan.shots.length!==revisionSource.plan.shots.length)change='本版镜头表有调整，涉及新版 '+changed+' 个镜头。';
+        if(JSON.stringify(p.plan.captions)!==JSON.stringify(revisionSource.plan.captions))change+='字幕也有更新。';
+      }
+      const limitations=p.editSkill&&p.plan?.limitations.length?p.plan.limitations.filter(text=>text.trim()).slice(0,2).map(text=>text.slice(0,240)).join('\n'):'';
+      const delivery=task.phase==='preview'?'样片已准备好。请预览剪辑、配乐和字幕。':p.editSkill
+        ? (p.revisionOf?'已导出新版 MV，原版仍可预览。':'已导出音乐 MV。')+change+'时长、音轨和全片解码检查通过。'+(limitations?'\n'+limitations+'\n':'')+'请预览确认动作、节奏和字幕。可以接着说「修复刚才的视频」「把刚才的视频存成模板」或「准备发布刚才的视频」。'
+        : '原素材MV已实际渲染，时长、音轨和全片解码检查通过。视觉与节奏仍需你验收；没有生成新角色。';
+      addReply(session,job,delivery,artifact.id);
     }return;
   }
   if(job.filmTask){
@@ -359,7 +383,7 @@ async function performJob(job: Job): Promise<void> {
     if (!config) throw new Error('文本模型尚未配置。');
     const instruction = job.interaction === 'explore'
       ? '你是轻喵的工作伙伴。帮助用户思考想实现什么产出：结合上下文逐步澄清目标、受众、交付形式、素材和约束。每轮最多问两个关键问题；信息足够时给出简洁工作简报和下一步建议。此阶段只讨论和写文字，不执行生成视频、图片、音频或发布。用户可点“开始创作”再执行。'
-      : '你是轻喵，友善自然地交流。故事、角色扮演、续写、整理文档和写作都可在对话区直接完成。用户已给设定并要求开始时，直接写出正文，不只承诺“我开始写”，不反复索要已经给出的设定。括号中的动作与沉默要结合当前剧情接续。只有生成视频、图片、音频或发布才提示切到工作区。';
+      : '你是轻喵，友善自然地交流。故事、角色扮演、续写、整理文档和写作都可在对话区直接完成。用户已给设定并要求开始时，直接写出正文，不只承诺“我开始写”，不反复索要已经给出的设定。括号中的动作与沉默要结合当前剧情接续。用户明确要制作时优先说明如何在当前小程序对话用 @ 选择技能并逐项确认，工作台用于管理项目与画布。';
     const selected=sessionSources(prompt,media,attached,session.plan,history);
     for(const item of selected.filter(m=>m.kind==='image')) {
       const source=path.join(mediaDir,item.id);await oss?.ensure(job.ownerId!,'media',item.id,source);const hash=await fileDigest(source);
@@ -370,7 +394,14 @@ async function performJob(job: Job): Promise<void> {
       const text=execution?await execution.external('read_chat_image',{sourceHash:hash,modelId:vision.modelId},read,[vision.apiKey]):await read();
       item.visualText={sourceHash:hash,text,modelId:vision.modelId};await saveState();
     }
-    addReply(session, job, await answerForSessionWithPi({ prompt, instruction, researchMode:job.researchMode, onResearch:async evidence=>{ throwIfJobCancelled(); const folder=path.join(dataDir,'question-research',job.id);await mkdir(folder,{recursive:true,mode:0o700});const temporary=path.join(folder,randomUUID()+'.tmp');await writeFile(temporary,JSON.stringify(evidence),{mode:0o600});await rename(temporary,path.join(folder,'snapshot.json')); }, config, media, history, plan: session.plan, attached, progress: basicProgress, onSection: async (id, text) => { updateReply(session, job, text, 'commentary', id); await saveState(); } }));
+    let navigationId:string|undefined;
+    const questionAboutMini=isReferenceVideoInquiry(prompt)||/小程序|截图|按钮|入口|工作台|轻喵设置|素材库|头像|昵称|定时任务|积分|签到|语音授权|素材文件夹|镜头归档|成片|在哪|哪里|(?:怎么|如何)(?:导入|上传|进|打开|使用|操作|授权|改名字)/u.test(prompt) ||
+      (selected.some(item=>item.kind==='image') && /这张|这是什么|这个|哪里|界面|页面|图里|怎么/u.test(prompt));
+    const readUi=questionAboutMini && (!job.researchMode||job.researchMode==='auto');
+    const reply=await answerForSessionWithPi({ prompt, instruction, researchMode:readUi?'off':job.researchMode, navigation:questionAboutMini ? {entries:appGuide,suggest:id=>{navigationId=id;}} : undefined, onResearch:async evidence=>{ throwIfJobCancelled(); const folder=path.join(dataDir,'question-research',job.id);await mkdir(folder,{recursive:true,mode:0o700});const temporary=path.join(folder,randomUUID()+'.tmp');await writeFile(temporary,JSON.stringify(evidence),{mode:0o600});await rename(temporary,path.join(folder,'snapshot.json')); }, config, media, history, plan: session.plan, attached, progress: basicProgress, onSection: async (id, text) => { updateReply(session, job, text, 'commentary', id); await saveState(); } });
+    const message=addReply(session,job,reply);
+    if(navigationId)message.navigationId=navigationId;
+    else delete message.navigationId;
     return;
   }
 
@@ -386,8 +417,8 @@ async function performJob(job: Job): Promise<void> {
         const config=await getModelConfig('image');if(!config)throw Error('图片模型尚未配置。');
         const file=path.join(mediaDir,source.id);await oss?.ensure(job.ownerId!,'media',source.id,file);
         const output=await stickerStudio.generate(job.ownerId!,generation,{bytes:await readFile(file),mimeType:source.mimeType},config,workflowProgress);
-        if(output.styles){addReply(session,job,'我参考轻喵原有的24张表情，为你的角色做了两种候选画风：柔彩肖像Q版和圆萌大眼Q版。你想选择哪一种？点开「表情工坊」查看两张图并点选，确认后才制作3个动作样张。后续整套只沿用你选中的那一种。');return;}
-        if(output.samples) { addReply(session,job,'3个动作样张已完成。请返回「表情工坊」确认角色、画风和动作，再继续生成24套；样张不会自动扩成整套。');return; }
+        if(output.styles){addReply(session,job,'两款画风已准备好。你想选择哪一种？');return;}
+        if(output.samples) { addReply(session,job,'3 个动作样张已准备好。确认后，我会按这一版生成整套表情。');return; }
       }
       if(!job.stickerTask) {
         addReply(session,job,'请打开「工具 → 轻喵表情包画风」，上传清晰角色图。我会先生成两种候选画风让你点选，选定后再制作3个样张；你确认样张后才继续整套。已有项目可在表情工坊继续。');
@@ -395,14 +426,18 @@ async function performJob(job: Job): Promise<void> {
       }
       const customPack=await stickerStudio.pack(job.ownerId!,job.stickerTask.packId);
       const made=await runStickerWorkflow({...customPack,task:job.stickerTask,directory:path.join(dataDir,'sticker-projects',job.id,job.attemptId||randomUUID()),progress:workflowProgress,
-        renderProgress:async(frames,total)=>{job.progress=30+Math.round(frames/total*60);job.stage='渲染表情分享视频 · '+Math.round(frames/total*100)+'%';await saveState();}});
-      const packId=randomUUID(),videoId=made.rendered?randomUUID():undefined;
+        renderProgress:async(frames,total)=>{job.progress=30+Math.round(frames/total*60);job.stage=(job.stickerTask?.dialogue?'渲染气泡短剧':'渲染表情分享视频')+' · '+Math.round(frames/total*100)+'%';await saveState();}});
+      const reusedPack=customPack&&made.rendered&&!made.task.dialogue?state.artifacts.find(item=>item.ownerId===job.ownerId&&item.sessionId===session.id&&item.kind==='sticker-pack'&&item.sticker?.packId===made.pack.id&&item.sticker.sourceHash===made.sourceHash):undefined;
+      const packId=reusedPack?.id||randomUUID(),videoId=made.rendered?randomUUID():undefined;
       const delivery={mode:made.pack.mode||'dynamic' as const,packId:made.pack.id,packVersion:made.pack.version,sourceHash:made.sourceHash,count:made.pack.items.length,sceneIds:made.task.sceneIds,videoId,task:made.task};
-      const packFile=packId+'.zip',destinations=[path.join(artifactDir,packFile)];
-      const uploads:Array<{category:AssetCategory;id:string;file:string;mime:string}>=[{category:'artifacts',id:packId,file:destinations[0],mime:'application/zip'}];
+      const packFile=packId+'.zip',destinations:string[]=[];
+      const uploads:Array<{category:AssetCategory;id:string;file:string;mime:string}>=[];
       try {
-        await copyFile(made.archive,destinations[0]);
-        if(customPack){const cover=path.join(exportDir,`${packId}-cover.png`);destinations.push(cover);await copyFile(path.join(customPack.assetsRoot,'poster.png'),cover);uploads.push({category:'covers',id:packId,file:cover,mime:'image/png'});}
+        if(!reusedPack){
+          const archive=path.join(artifactDir,packFile);destinations.push(archive);
+          await copyFile(made.archive,archive);uploads.push({category:'artifacts',id:packId,file:archive,mime:'application/zip'});
+          if(customPack){const cover=path.join(exportDir,`${packId}-cover.png`);destinations.push(cover);await copyFile(path.join(customPack.assetsRoot,'poster.png'),cover);uploads.push({category:'covers',id:packId,file:cover,mime:'image/png'});}
+        }
         if(made.rendered&&videoId) {
           for(const [source,file,category,key,mime] of [
             [made.rendered.file,`${videoId}.mp4`,'exports',videoId,'video/mp4'],
@@ -422,10 +457,22 @@ async function performJob(job: Job): Promise<void> {
         throw error;
       }
       const packArtifact:Artifact={id:packId,ownerId:job.ownerId,sessionId:session.id,messageId:job.messageId,kind:'sticker-pack',name:made.pack.name+(made.pack.mode==='static'?'-静态表情套装.zip':'-动态表情套装.zip'),url:`/api/artifacts/${packId}`,downloadUrl:`/api/download/${packId}`,coverUrl:customPack?`/api/artifacts/${packId}/cover`:'/api/templates/qingmao-stickers/sample/poster',...(customPack?{coverMimeType:'image/png'}:{}),createdAt:now(),version:state.artifacts.filter(a=>a.sessionId===session.id&&a.kind==='sticker-pack').length+1,sticker:delivery};
-      state.artifacts.push(packArtifact);state.artifactFiles[packId]=packFile;
-      if(made.rendered&&videoId)state.artifacts.push({id:videoId,ownerId:job.ownerId,sessionId:session.id,messageId:job.messageId,kind:'video',name:made.task.title+'.mp4',url:`/api/artifacts/${videoId}`,downloadUrl:`/api/download/${videoId}`,projectUrl:`/api/artifacts/${videoId}/project`,coverUrl:`/api/artifacts/${videoId}/cover`,coverMimeType:'image/png',createdAt:now(),version:state.artifacts.filter(a=>a.sessionId===session.id&&a.kind==='video').length+1,duration:24,hasNarration:false,hasBgm:made.task.bgm,sticker:{...delivery,packArtifactId:packId,width:1080,height:1440},template:{...job.template,panels:0,technicalPassed:true,userAccepted:false,boundary:'复用已确认的'+(made.pack.mode==='static'?'静态':'动态')+'表情素材，1080×1440分享视频。',basis:[],animationMode:'code',sourceHash:made.sourceHash},workflow:structuredClone(job.workflow)});
-      const reply=`已保存24套${made.pack.mode==='static'?'静态':'动态'}表情及专辑配套素材${videoId?'，并使用同一批表情素材制作《'+made.task.title+'》：24秒，1080×1440'+(made.task.bgm?'，带音乐':'，无配乐')+'。视频、封面和可编辑工程已保存，技术检查通过，待你审阅。':'。可在资源中预览表情或下载套装，之后继续制作分享视频。'}`;
-      addReply(session,job,reply,packId);if(videoId)addReply(session,job,reply,videoId);
+      if(!reusedPack){state.artifacts.push(packArtifact);state.artifactFiles[packId]=packFile;}
+      else if(reusedPack.sticker)reusedPack.sticker.videoId=videoId;
+      if(made.rendered&&videoId){
+        const {width,height,duration}=made.rendered.verification;
+        state.artifacts.push({id:videoId,ownerId:job.ownerId,sessionId:session.id,messageId:job.messageId,kind:'video',name:made.task.title+'.mp4',url:`/api/artifacts/${videoId}`,downloadUrl:`/api/download/${videoId}`,projectUrl:`/api/artifacts/${videoId}/project`,coverUrl:`/api/artifacts/${videoId}/cover`,coverMimeType:'image/png',createdAt:now(),version:state.artifacts.filter(a=>a.sessionId===session.id&&a.kind==='video').length+1,duration,hasNarration:false,hasBgm:made.task.bgm,sticker:{...delivery,packArtifactId:packId,width,height},template:{...job.template,panels:0,technicalPassed:true,userAccepted:false,boundary:made.task.dialogue?'复用轻喵表情素材的双角色气泡短剧。':'复用已确认的'+(made.pack.mode==='static'?'静态':'动态')+'表情素材，1080×1440分享视频。',basis:[],animationMode:'code',sourceHash:made.sourceHash},workflow:structuredClone(job.workflow)});
+      }
+      if(made.task.dialogue) {
+        addReply(session,job,'气泡短剧《'+made.task.title+'》已导出 '+made.rendered!.verification.duration+' 秒横版 MP4，封面和可编辑工程已保存。技术检查已通过。请预览核对两人的动作和台词；要调整就说「修复刚才的视频」，也可以发送「把刚才的视频存成模板」或「准备发布刚才的视频」。',videoId);
+      } else if(reusedPack&&videoId) {
+        addReply(session,job,'分享视频已导出。你可以预览成片，表情套装仍在「资源 → 产物」。',videoId);
+      } else if(job.stickerGenerationTask?.phase==='batch'&&made.pack.mode==='dynamic'&&!videoId) {
+        addReply(session,job,'整套动态表情已保存到「资源 → 产物」。要用这套表情制作分享视频吗？',packId);
+      } else {
+        const reply=`已保存24套${made.pack.mode==='static'?'静态':'动态'}表情及专辑配套素材${videoId?'，并使用同一批表情素材制作《'+made.task.title+'》：24秒，1080×1440'+(made.task.bgm?'，带音乐':'，无配乐')+'。视频、封面和可编辑工程已保存，技术检查通过，待你审阅。':'。可在资源中预览表情或下载套装，之后继续制作分享视频。'}`;
+        addReply(session,job,reply,packId);if(videoId)addReply(session,job,reply,videoId);
+      }
       job.artifactId=videoId||packId;await saveState();return;
     }
     const config=await getModelConfig('text',session.modelId);
@@ -1182,7 +1229,9 @@ mountStickerRoutes(app,{base:publicBase,
   if(startingStickerSessions.has(session.id)||state.jobs.some(job=>job.sessionId===session.id&&isActiveJob(job)))throw Object.assign(new Error('当前会话已有任务，请等待完成或停止后再试。'),{status:409});
   startingStickerSessions.add(session.id);
   try {
-    const prompt='@动态表情套装 保存轻喵第2弹24套表情'+(task.makeVideo?'，同步制作24秒分享视频《'+task.title+'》。动作顺序：'+task.sceneIds.join('、')+'；短句：'+task.captions.join(' / ')+'；'+(task.bgm?'带音乐':'无配乐'):'，仅保存表情套装');
+    const prompt=task.dialogue
+      ? '@动态表情套装 制作轻喵气泡短剧《'+task.title+'》\n'+task.captions.map((line,i)=>task.dialogue!.roles[task.dialogue!.speakers[i]]+'：'+line).join('\n')
+      : '@动态表情套装 保存轻喵第2弹24套表情'+(task.makeVideo?'，同步制作24秒分享视频《'+task.title+'》。动作顺序：'+task.sceneIds.join('、')+'；短句：'+task.captions.join(' / ')+'；'+(task.bgm?'带音乐':'无配乐'):'，仅保存表情套装');
     const job=await enqueueAgentMessage(session,prompt,[],undefined,undefined,'create',undefined,task);job.stickerRequestId=requestId;
     await saveState();const response={...await publicState(user),stickerJobId:job.id};void processQueue();return response;
   }finally{startingStickerSessions.delete(session.id);}
@@ -1303,8 +1352,9 @@ mountMediaFolders(app,{state:()=>state,save:saveState,snapshot:publicState});
 mountCreativeNotes(app,{state:()=>state,save:saveState});
 mountMvRecreation(app,{validSession:(u,id)=>Boolean(getSession(id,u.id)),quote:async(u,input,sources)=>{
  const session=getSession(input.sessionId,u.id),vision=await getModelConfig('understanding'),text=await getModelConfig('text',session?.modelId);if(!vision||!text)throw Error('请先配置画面与音频理解模型、文本模型。');
- const vp=await credits.price(vision.modelId),tp=await credits.price(text.modelId),wallet=await credits.snapshot(u.id),points=estimateMvCredits(sources,input.duration,vp,tp);let affordableSeconds=0;
- for(let seconds=5;seconds<=Math.min(600,state.media.find(m=>m.id===input.audioId&&m.ownerId===u.id)?.duration||0);seconds++)if(estimateMvCredits(sources,seconds,vp,tp)<=wallet.balance)affordableSeconds=seconds;
+ const vp=await credits.price(vision.modelId),tp=await credits.price(text.modelId),wallet=await credits.snapshot(u.id),points=estimateMvCredits(sources,input.duration,vp,tp,!input.deliveryProfile);let affordableSeconds=0;
+ if(input.deliveryProfile)affordableSeconds=points<=wallet.balance?input.duration:0;
+ else for(let seconds=5;seconds<=Math.min(600,state.media.find(m=>m.id===input.audioId&&m.ownerId===u.id)?.duration||0);seconds++)if(estimateMvCredits(sources,seconds,vp,tp)<=wallet.balance)affordableSeconds=seconds;
  return {points,balance:wallet.balance,pricingHash:mvTemplatePriceHash(vp,tp),affordableSeconds,sourceCount:sources.length,estimated:true};
 },removeCache:async p=>{const base=path.resolve(dataDir,'mv-recreations'),target=path.resolve(base,p.id);if(path.dirname(target)!==base||!/^[a-f0-9-]{36}$/.test(p.id))throw Error('Invalid cache path');await rm(target,{recursive:true,force:true});},state:()=>state,save:saveState,snapshot:publicState,kick:()=>{void processQueue();},session:async user=>{const profile=await profileOf(user),s={...newSession(profile.settings.defaultModelId),ownerId:user.id,mode:'work' as const,title:'MV复刻项目'};state.sessions.unshift(s);return s.id;},start:async(user,p,phase)=>{const s=getSession(p.sessionId,user.id);if(!s)throw Error('项目会话已删除。');const job=await enqueueAgentMessage(s,'MV复刻「'+p.name+'」 · '+phase,[],undefined,undefined,'create');job.mvTask={projectId:p.id,phase};if(phase==='produce')job.clientRequestId=p.createdFromRequestId;if(p.canvasPosition)job.toolPlacement=p.canvasPosition;}});
 mountToolBatchRoutes(app,{state:()=>state,templates:()=>videoTemplates.map(publicTemplate),save:saveState,snapshot:publicState,kick:()=>{void processQueue();},

@@ -279,6 +279,7 @@ export interface EditPlan {
 }
 
 export interface ChatMessage {
+  navigationId?: string;
   research?: { brief: HotResearchBrief; references: ResearchReference[] };
   id: string;
   role: 'user' | 'assistant';
@@ -305,6 +306,7 @@ export interface MusicSearch {
 
 export interface Artifact {
   productionOnly?:boolean;
+  reviewPreview?:boolean;
   sizeBytes?: number;
   sticker?: import('./stickerPacks').StickerDelivery;
   creative?: {engine:'defold';sourceHash:string;artifactHash?:string;technicalPassed:boolean;modelSelfChecked:boolean;userAccepted:false};

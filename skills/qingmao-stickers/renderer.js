@@ -93,5 +93,58 @@ scenes.slice(0,6).forEach((s,i)=>{
 await Promise.all(Object.entries(ASSETS).map(([key,a])=>new Promise((resolve,reject)=>{
  const image=new Image();image.onload=()=>{imgs[key]=image;resolve()};image.onerror=()=>reject(Error('表情素材无法解码：'+key));image.src=a.src;
 })));
+if (spec.dialogue) {
+ const { roles, speakers, beatSeconds } = spec.dialogue;
+ const centers = [495, 1425];
+ const accent = ['#be5d30', '#517063'];
+ const idle = [0, 1].map(role => spec.sceneIds[speakers.indexOf(role)]);
+ const beats = beatSeconds.map((_, i) => beatSeconds.slice(0, i).reduce((a, b) => a + b, 0));
+ function renderDialogue(time) {
+  const beat = beats.findLastIndex(start => start <= Math.max(0, time));
+  const speaker = speakers[beat];
+  const background = c.createLinearGradient(0, 0, 1920, 1080);
+  background.addColorStop(0, '#fff6e9');
+  background.addColorStop(1, '#f7e7d9');
+  c.fillStyle = background;
+  c.fillRect(0, 0, 1920, 1080);
+  c.fillStyle = '#f1dccd';
+  c.fillRect(0, 895, 1920, 185);
+  text(spec.title, 960, 95, 67, ink, 700);
+  for (const [role, x] of centers.entries()) {
+   c.fillStyle = '#e6cfc0';
+   c.beginPath();
+   c.ellipse(x, 863, 176, 24, 0, 0, TAU);
+   c.fill();
+   const active = role === speaker;
+   sticker(active ? spec.sceneIds[beat] : idle[role], active ? time - beats[beat] : 0, x, 622, 590);
+   rr(x - 138, 913, 276, 66, 33, active ? accent[role] : '#fff9f1', accent[role]);
+   text(roles[role], x, 945, 36, active ? '#fff9f1' : accent[role], 700);
+  }
+  const x = centers[speaker];
+  const line = Array.from(spec.captions[beat]);
+  const middle = Math.ceil(line.length / 2);
+  const pause = line.findIndex((char, i) => i >= middle - 3 && i <= middle + 2 && /[，、。！？；：]/u.test(char));
+  let split = pause >= 0 ? pause + 1 : middle;
+  while (split < Math.min(14, line.length - 1) && /[，、。！？；：）》」”]/u.test(line[split])) split++;
+  const lines = line.length <= 14 ? [line.join('')] : [line.slice(0, split).join(''), line.slice(split).join('')];
+  const height = lines.length === 2 ? 146 : 98;
+  rr(x - 393, 173, 786, height, 38, '#fffdf8', accent[speaker]);
+  c.beginPath();
+  c.moveTo(x - 21, 171 + height);
+  c.lineTo(x, 201 + height);
+  c.lineTo(x + 21, 171 + height);
+  c.fillStyle = '#fffdf8';
+  c.fill();
+  c.strokeStyle = accent[speaker];
+  c.lineWidth = 3;
+  c.stroke();
+  lines.forEach((line, i) => text(line, x, 223 + 52 * i, 48, ink, 650));
+  c.save();
+  c.globalAlpha = .35;
+  text('轻喵LightMao制作', 1838, 1032, 28, ink, 500, 'right');
+  c.restore();
+ }
+ return { render: renderDialogue };
+}
 return {render:t=>render(t,false),scenes};
 };

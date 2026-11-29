@@ -256,8 +256,13 @@ test('a template selected after deep research submits creation for both text and
   const bodies: any[] = [];
   f.app.mutate = async (_route: string, body: any) => { bodies.push(body); return f.app.state; };
   await p.send();
+  assert.equal(bodies.length,0,'the @ template first asks for the input');
+  assert.equal(p.data.guideStep.id,'topic');
+  await p.guideQuickReply({currentTarget:{dataset:{step:'topic',id:'use-existing'}}});
+  await p.guideQuickReply({currentTarget:{dataset:{step:'requirements',id:'skip'}}});
+  await p.confirmGuide();
   assert.equal(bodies.length, 1); assert.equal(bodies[0].interaction, 'create');
-  assert.equal(bodies[0].researchMode, 'auto'); assert.equal(bodies[0].message, '@界面动效 制作产品介绍');
+  assert.equal(bodies[0].researchMode, 'auto'); assert.equal(bodies[0].message, '@video-style-interface 制作产品介绍');
   assert.equal(p.data.templateName, '');
   p.applyTemplate({ id: 'video-style-interface', sessionId: 'old', generation: 0 });
   const { version } = miniRequire('./miniprogram/utils/voice-consent');

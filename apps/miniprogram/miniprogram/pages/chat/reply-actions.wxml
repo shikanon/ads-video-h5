@@ -1,0 +1,38 @@
+<view wx:if="{{item.artifacts.length}}" class="message-deliverables">
+  <view class="deliverable-heading">产物</view>
+  <view wx:for="{{item.artifacts}}" wx:for-item="work" wx:key="id" class="deliverable-card">
+    <view class="deliverable-main">
+      <view class="deliverable-icon"><image class="ui-icon" src="{{icons[work.icon]}}" mode="aspectFit"/></view>
+      <view class="deliverable-info">
+        <text class="deliverable-name" selectable>{{work.name}}</text>
+        <text class="deliverable-meta">{{work.kindLabel}}{{work.duration ? ' · ' + work.duration : ''}}{{work.status === '需复核' ? ' · 需复核' : ''}}</text>
+      </view>
+      <button size="mini" class="secondary artifact-link deliverable-preview" bindtap="previewWorkArtifact" data-id="{{work.id}}" disabled="{{workBusy}}">{{work.playable}}</button>
+    </view>
+    <view wx:if="{{work.canDownload || work.hasProject || work.kind === 'video'}}" class="work-buttons deliverable-tools">
+      <button wx:if="{{work.canDownload}}" size="mini" class="small-button" bindtap="saveWorkFile" data-id="{{work.id}}" disabled="{{workBusy}}">下载</button>
+      <button wx:if="{{work.hasProject}}" size="mini" class="small-button" bindtap="saveWorkFile" data-id="{{work.id}}" data-kind="project" disabled="{{workBusy}}">下载工程</button>
+      <button wx:if="{{work.kind === 'video'}}" size="mini" class="small-button" bindtap="learnWorkTemplate" data-id="{{work.id}}" disabled="{{workBusy}}">提炼模板</button>
+    </view>
+  </view>
+</view>
+<view wx:if="{{item.navigation || item.retryable || item.projectLinks.length}}" class="next-actions reply-actions">
+  <button wx:if="{{item.navigation}}" size="mini" class="secondary guide-destination" bindtap="guideNavigationTap" data-id="{{item.navigation.id}}" disabled="{{sending || uploading || workBusy}}">打开{{item.navigation.name}} ↗</button>
+  <button wx:if="{{item.retryable}}" size="mini" class="secondary reply-retry" bindtap="retry" data-id="{{item.job.id}}">重试</button>
+  <button wx:for="{{item.projectLinks}}" wx:for-item="link" wx:key="id" size="mini" class="small-button project-result-link" bindtap="openProject" data-message="{{item.id}}" data-id="{{link.id}}">{{link.label}} ↗</button>
+</view>
+<view wx:if="{{item.long || item.recordCount}}" class="reply-details">
+  <view class="reply-detail-actions">
+    <button wx:if="{{item.long}}" size="mini" class="process-toggle" bindtap="expand" data-id="{{item.id}}" data-kind="reply" aria-expanded="{{item.replyOpen}}">{{item.replyOpen ? '收起全文' : '查看全文'}}</button>
+    <button wx:if="{{item.recordCount}}" size="mini" class="process-toggle" bindtap="expand" data-id="{{item.id}}" data-kind="process" aria-expanded="{{item.open}}"><text>{{item.open ? '收起处理过程' : '处理过程'}}</text><text class="detail-chevron {{item.open ? 'expanded' : ''}}">⌄</text></button>
+  </view>
+  <view wx:if="{{item.open}}" class="process-records">
+    <view wx:if="{{item.parts.length}}" class="commentary">
+      <view wx:for="{{item.parts}}" wx:for-item="part" wx:key="id"><text selectable>{{part.text}}</text></view>
+    </view>
+    <view wx:for="{{item.job.workflow}}" wx:for-item="step" wx:key="id" class="process-step">
+      <text class="tool-name">{{step.stage || step.tool}} · {{step.status}}{{step.seconds ? ' · ' + step.seconds + '秒' : ''}}</text>
+      <text class="muted tool-detail" selectable>{{step.detail}}</text>
+    </view>
+  </view>
+</view>
